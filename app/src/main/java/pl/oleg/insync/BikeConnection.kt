@@ -78,9 +78,9 @@ class BikeConnection(
 
     // --- komendy wysokiego poziomu -----------------------------------------
 
-    /** Ustaw poziom wspomagania (indeks tablicy PAS) i światła. */
-    fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int = 5) {
-        val plain = BafangProtocol.buildSetPasAndLight(pasLevelIndex, headlightOn, pasNum)
+    /** Ustaw poziom wspomagania (indeks tablicy PAS), światła i tryb ECO(0)/SPORT(1). */
+    fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int = 5, sportEco: Int = 0) {
+        val plain = BafangProtocol.buildSetPasAndLight(pasLevelIndex, headlightOn, pasNum, sportEco)
         sendOnData(plain)
         listener.onFrame("TX", plain)
     }

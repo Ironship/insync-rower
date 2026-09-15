@@ -59,6 +59,7 @@ interface CockpitActions {
     fun onDisconnect()
     fun onPas(index: Int)
     fun onLight(on: Boolean)
+    fun onSport(on: Boolean)
     fun onDeviceChosen(address: String)
     fun onRescan()
     fun onDismissDevices()
@@ -230,6 +231,25 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
                         icon = {},
                         modifier = Modifier.height(64.dp),
                     ) { Text(text, style = MaterialTheme.typography.titleLarge) }
+                }
+            }
+            // Tryb ECO/SPORT — bit w tej samej komendzie co poziom i światła.
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Tryb", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                SingleChoiceSegmentedButtonRow(Modifier.height(44.dp)) {
+                    SegmentedButton(
+                        selected = !s.sport,
+                        onClick = { a.onSport(false) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        modifier = Modifier.width(96.dp),
+                    ) { Text("Eco") }
+                    SegmentedButton(
+                        selected = s.sport,
+                        onClick = { a.onSport(true) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        modifier = Modifier.width(96.dp),
+                    ) { Text("Sport") }
                 }
             }
         }

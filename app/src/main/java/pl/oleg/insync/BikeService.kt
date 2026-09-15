@@ -130,8 +130,8 @@ class BikeService : Service(), BikeConnection.Listener {
         retryDelayMs = (retryDelayMs * 2).coerceAtMost(15_000L)
     }
 
-    fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int) {
-        connection?.setPasAndLight(pasLevelIndex, headlightOn, pasNum)
+    fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int, sport: Boolean) {
+        connection?.setPasAndLight(pasLevelIndex, headlightOn, pasNum, if (sport) 1 else 0)
     }
 
     // --- zdarzenia z połączenia ----------------------------------------------

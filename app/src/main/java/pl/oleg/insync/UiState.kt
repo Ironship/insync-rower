@@ -42,6 +42,7 @@ class UiState {
     var pasIndex by mutableStateOf(1)     // 0=WALK, 1=off, 2..=poziomy
     var pasNum by mutableStateOf(5)
     var headlight by mutableStateOf(false)
+    var sport by mutableStateOf(false)    // tryb ECO (false) / SPORT (true)
 
     var devices by mutableStateOf<List<DeviceRow>?>(null)   // null = dialog schowany
     var showBatteryButton by mutableStateOf(true)

@@ -230,12 +230,23 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
     override fun onPas(index: Int) {
         val max = BafangProtocol.pasTable(state.pasNum).size - 1
         state.pasIndex = index.coerceIn(0, max)
-        service?.setPasAndLight(state.pasIndex, state.headlight, state.pasNum)
+        sendControl()
     }
 
     override fun onLight(on: Boolean) {
         state.headlight = on
-        service?.setPasAndLight(state.pasIndex, state.headlight, state.pasNum)
+        sendControl()
+    }
+
+    override fun onSport(on: Boolean) {
+        state.sport = on
+        log("tryb: ${if (on) "SPORT" else "ECO"}")
+        sendControl()
+    }
+
+    /** Jedna komenda niesie poziom, światła i tryb — zawsze wysyłamy komplet. */
+    private fun sendControl() {
+        service?.setPasAndLight(state.pasIndex, state.headlight, state.pasNum, state.sport)
     }
 
     override fun onDeviceChosen(address: String) {
