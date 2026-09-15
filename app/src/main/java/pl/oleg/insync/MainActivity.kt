@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private var connection: BikeConnection? = null
     private var connected = false
 
-    private val found = LinkedHashMap<String, BluetoothDevice>()
+    private class Seen(val device: BluetoothDevice, var name: String, var rssi: Int, var bike: Boolean)
+    private val found = LinkedHashMap<String, Seen>()
     private var scanning = false
 
     // stan sterowania
@@ -150,9 +151,19 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val dev = result.device
-            val name = dev.name ?: return
-            if (found.put(dev.address, dev) == null) {
-                log("znaleziono: $name  ${dev.address}  rssi=${result.rssi}")
+            val name = result.scanRecord?.deviceName ?: dev.name ?: return
+            // Rower rozgłasza usługę PairLink albo ma nazwę z rodziny Bafang/INSYNC.
+            val advertisesService = result.scanRecord?.serviceUuids
+                ?.any { it.uuid == BafangProtocol.SERVICE } == true
+            val bikeName = Regex("insync|bafang|e-?bike|pairlink|inpocket", RegexOption.IGNORE_CASE)
+                .containsMatchIn(name)
+            val seen = found[dev.address]
+            if (seen == null) {
+                found[dev.address] = Seen(dev, name, result.rssi, advertisesService || bikeName)
+                log("znaleziono: $name  ${dev.address}  ${result.rssi} dBm")
+            } else {
+                seen.rssi = result.rssi
+                if (advertisesService) seen.bike = true
             }
         }
     }
@@ -178,13 +189,19 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             toast("Nie znaleziono urządzeń — włącz rower i spróbuj ponownie")
             return
         }
-        val devices = found.values.toList()
-        val names = devices.map { "${it.name}\n${it.address}" }
+        // Rower na górze, potem wg siły sygnału (najbliższe najpierw). Lista
+        // w dialogu przewija się sama, więc dziesiątki urządzeń nie przeszkadzają.
+        val devices = found.values.sortedWith(compareByDescending<Seen> { it.bike }.thenByDescending { it.rssi })
+        val labels = devices.map { s ->
+            val tag = if (s.bike) "🚲 " else ""
+            "$tag${s.name}   ${s.rssi} dBm\n${s.device.address}"
+        }
         AlertDialog.Builder(this)
-            .setTitle("Wybierz rower")
-            .setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, names)) { _, i ->
-                connectTo(devices[i])
+            .setTitle("Wybierz rower (${devices.size})")
+            .setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)) { _, i ->
+                connectTo(devices[i].device)
             }
+            .setNeutralButton("Skanuj ponownie") { _, _ -> startScan() }
             .setOnCancelListener { setPill(BikeConnection.State.DISCONNECTED) }
             .show()
     }
