@@ -1,0 +1,90 @@
+# InSync Rower — własny klient BLE
+
+Własna aplikacja Android do łączenia się po Bluetooth z rowerem **INSYNC
+InPocket 1.0 PRO**, w miejsce psującej się i pozbawionej wsparcia
+`com.gpstuner.hnf` (INSYNC Bike).
+
+## Status
+
+| element | stan |
+|---|---|
+| analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
+| aplikacja Android (v1) | **buduje się, testy przechodzą** |
+| łączenie + handshake szyfrowania | zaimplementowane |
+| kokpit: prędkość, bateria, napięcie | zaimplementowane (skalowania do potwierdzenia na rowerze) |
+| sterowanie: wspomaganie + światła | zaimplementowane |
+| test na żywo z rowerem | **do zrobienia** |
+
+v1 jest przeznaczona do pierwszych testów na prawdziwym rowerze. Na dole ekranu
+biegnie podgląd surowych ramek — służy do potwierdzenia i dostrojenia
+skalowań telemetrii.
+
+## Rower: Bafang CAN przez mostek PairLink
+
+Ustalone z dekompilacji oryginalnej aplikacji **i** 8-minutowego zapisu
+prawdziwej sesji. Rower ma napęd Bafang z magistralą CAN tunelowaną przez BLE
+(biblioteka `com.pairlink.lib`). Transport jest szyfrowany **AES-128-ECB** z
+kluczem stałym (handshake) i dynamicznym (dane). Pełne szczegóły — usługi,
+charakterystyki, handshake, rejestr komend, skalowania — w
+[docs/PROTOKOL.md](docs/PROTOKOL.md).
+
+### Biblioteka natywna
+
+Szyfrowanie realizuje `app/src/main/jniLibs/arm64-v8a/libnative-lib.so` (17 KB)
+— **oryginalna** biblioteka z aplikacji INSYNC, użyta bez zmian przez jej
+publiczny interfejs JNI (`com.pairlink.lib.NativeHelper`). To najczystsza i
+zgodna droga: klucz jest budowany w tej bibliotece, a jej ponowne użycie do
+połączenia z własnym rowerem mieści się w dozwolonym użytku dla
+interoperacyjności (art. 75 ust. 2 pkt 3 pr. aut.). Aplikacja przy starcie
+robi self-test tej biblioteki i wypisuje wynik w podglądzie.
+
+## Budowanie
+
+Wymaga tylko Android SDK (platform 36, build-tools 35) i JDK 17 — wszystko
+przez wrapper Gradle:
+
+```bash
+./gradlew assembleDebug
+```
+
+Wynik: `app/build/outputs/apk/debug/app-debug.apk`.
+
+Testy logiki protokołu (kolejność bajtów, klucz dynamiczny, skalowania):
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+## Instalacja
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Aplikacja poprosi o uprawnienia Bluetooth. „Szukaj roweru" → wybierz rower z
+listy → połączenie i handshake dzieją się same.
+
+## Struktura
+
+```
+app/src/main/
+  java/com/pairlink/lib/NativeHelper.java   most JNI do oryginalnej .so
+  java/pl/oleg/insync/
+    BafangProtocol.kt                        framing, handshake, parser, komendy
+    BikeConnection.kt                        BLE GATT + kolejka + szyfrowanie
+    MainActivity.kt                          skan, kokpit, sterowanie
+  jniLibs/arm64-v8a/libnative-lib.so         oryginalna biblioteka szyfrująca
+app/src/test/                                testy logiki protokołu
+docs/PROTOKOL.md                             pełna analiza protokołu
+tools/                                       narzędzia analizy (dekoder logu itd.)
+```
+
+Katalogi `decompiled/` i `capture/` (zdekompilowana oryginalna apka, pobrane
+APK-i, prywatny log jazdy) są celowo poza repozytorium — patrz `.gitignore`.
+
+## Bezpieczeństwo
+
+Sterownik roweru to nie zabawka. Aplikacja wysyła **wyłącznie komendy
+zaobserwowane w oryginalnej aplikacji i zrozumiane** (poziom wspomagania,
+światła) — żadnego zgadywania ani fuzzowania kontrolera. Odczyt telemetrii
+jest nieszkodliwy.

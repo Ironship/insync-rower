@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.InsyncBike" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#1F6FEB</item>
+        <item name="colorPrimaryDark">#0E1116</item>
+        <item name="colorAccent">#9AD0F5</item>
+    </style>
+</resources>

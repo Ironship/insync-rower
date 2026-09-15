@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Podpis release brany z pliku keystore, jeśli istnieje (poza repozytorium).
+// Bez niego budujemy tylko debug — w zupełności wystarcza do testów.
+def keystoreFile = rootProject.file('release.keystore')
+def hasRelease = keystoreFile.exists()
+
+android {
+    namespace 'pl.oleg.insync'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'pl.oleg.insync'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+        // Rower jest ARM64; ograniczamy pakiet do jedynej dostarczonej biblioteki.
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    if (hasRelease) {
+        signingConfigs {
+            release {
+                storeFile keystoreFile
+                storePassword System.getenv('KS_PASS') ?: project.findProperty('ksPass')
+                keyAlias System.getenv('KS_ALIAS') ?: project.findProperty('ksAlias') ?: 'insync'
+                keyPassword System.getenv('KEY_PASS') ?: project.findProperty('keyPass') ?: (System.getenv('KS_PASS') ?: project.findProperty('ksPass'))
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasRelease) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    // .so musi trafić do APK nieskompresowana i wyrównana.
+    packaging {
+        jniLibs {
+            useLegacyPackaging false
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity-ktx:1.9.3'
+    testImplementation 'junit:junit:4.13.2'
+}

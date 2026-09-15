@@ -1,0 +1,28 @@
+# --- Wrażliwe / cudze materiały: NIGDY do repo ---
+# Zdekompilowana oryginalna aplikacja (cudzy kod) i pobrane APK-i.
+decompiled/
+capture/
+*.apk
+# Prywatny log Bluetooth z jazdy (zawiera dane o urządzeniach).
+*.log
+*.btsnoop
+
+# --- Podpis release ---
+release.keystore
+keystore.properties
+
+# --- Android / Gradle ---
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+/app/build/
+/build/
+
+# --- scratch ---
+/tmp/
