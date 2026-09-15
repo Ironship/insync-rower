@@ -302,6 +302,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     override fun onState(state: BikeConnection.State, detail: String?) {
         main.post {
+            android.util.Log.i("INSYNC", "stan: $state ${detail ?: ""}")
             connected = state == BikeConnection.State.READY
             btnConnect.text = if (connected) "Rozłącz" else "Szukaj roweru"
             btnConnect.background = ContextCompat.getDrawable(
@@ -329,7 +330,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             if (t.hasBattery) {
                 tvBattery.text = "${t.batteryPercent} %"
                 pbBattery.progress = t.batteryPercent.coerceIn(0, 100)
-                tvRange.text = "%.0f km".format(t.rangeKm)
+                tvRange.text = if (t.rangeValid) "%.0f km".format(t.rangeKm) else "— km"
                 tvTrip.text = "%.1f km".format(t.tripKm)
                 tvCadence.text = "${t.cadenceRpm}"
                 val c = when {
@@ -347,8 +348,8 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
                 val est = range.estimateKm(t.remainWh)
                 tvRangeAdaptive.text = when {
                     est != null && c != null -> "wg jazdy: ~%.0f km · %.1f Wh/km".format(est, c)
-                    range.distanceKm > 0.0 -> "wg jazdy: zbieram dane (%.1f km)".format(range.distanceKm)
-                    else -> "wg jazdy: —  (%.0f Wh w baterii)".format(t.remainWh)
+                    range.distanceKm > 0.0 -> "wg jazdy: po 300 m (%.0f m)".format(range.distanceKm * 1000)
+                    else -> "wg jazdy: po 300 m · %.0f Wh".format(t.remainWh)
                 }
                 val sohColor = when {
                     t.bmsSoh in 1..69 -> R.color.red
@@ -372,7 +373,8 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     }
 
     override fun onLog(message: String) {
-        main.post { log(message) }
+        // Także do logcat — pozwala zdiagnozować sesję na żywo przez adb.
+        main.post { report(message) }
     }
 
     // --- pomocnicze UI ------------------------------------------------------

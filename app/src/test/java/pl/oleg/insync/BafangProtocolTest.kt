@@ -132,6 +132,20 @@ class BafangProtocolTest {
         assertEquals(0, t.cadenceRpm)
     }
 
+    @Test fun range_sentinel_ffff_means_no_estimate() {
+        // Na żywo tuż po włączeniu kontroler wysyła 0xFFFF -> wyświetlało "655 km"
+        val t = Telemetry()
+        val frame = bytes(0x02, 0x98, 0x32, 0x00, 0x08, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF)
+        assertTrue(BafangProtocol.parseFrame(t, frame))
+        assertFalse(t.rangeValid)
+        assertEquals(85, t.batteryPercent)          // reszta ramki nadal ważna
+        // a zwykła wartość jest ważna
+        val ok = bytes(0x02, 0x98, 0x32, 0x00, 0x08, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA8, 0x16)
+        BafangProtocol.parseFrame(t, ok)
+        assertTrue(t.rangeValid)
+        assertEquals(58.0, t.rangeKm, 0.001)
+    }
+
     @Test fun parse_trip_and_cadence_scaling() {
         // przebieg d1|d2<<8 = 0x04d2 = 1234 -> 12.34 km ; kadencja d3 = 72
         val t = Telemetry()

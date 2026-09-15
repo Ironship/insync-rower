@@ -168,7 +168,11 @@ object BafangProtocol {
                 t.batteryPercent = d(0)
                 t.tripKm = le16(1) * 0.01        // numArr[6]|numArr[7]<<8
                 t.cadenceRpm = d(3)              // numArr[8]
-                t.rangeKm = le16(6) * 0.01       // numArr[11]|numArr[12]<<8
+                // 0xFFFF = kontroler nie ma jeszcze szacunku (np. postój po
+                // włączeniu) — na żywo pokazywał się jako "655 km".
+                val rawRange = le16(6)           // numArr[11]|numArr[12]<<8
+                t.rangeValid = rawRange != 0xFFFF
+                t.rangeKm = if (t.rangeValid) rawRange * 0.01 else 0.0
                 t.hasBattery = true
             }
             0x3206 -> { // poziom wspomagania (surowa wartość kontrolera)
@@ -216,6 +220,7 @@ class Telemetry {
     var voltageV: Double = 0.0
     var batteryPercent: Int = 0
     var rangeKm: Double = 0.0      // szacowany zasięg z kontrolera
+    var rangeValid: Boolean = false // false, gdy kontroler przysłał 0xFFFF (brak szacunku)
     var tripKm: Double = 0.0       // przebieg bieżącej trasy
     var cadenceRpm: Int = 0
     var pasRaw: Int = 0
