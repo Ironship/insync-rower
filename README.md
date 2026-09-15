@@ -38,6 +38,52 @@ kluczem stałym (handshake) i dynamicznym (dane). Pełne szczegóły — usługi
 charakterystyki, handshake, rejestr komend, skalowania — w
 [docs/PROTOKOL.md](docs/PROTOKOL.md).
 
+### Co wiadomo o samym rowerze
+
+Wszystko poniżej rower nadaje sam po magistrali CAN — odczytane z 8‑minutowego
+logu jazdy (`tools/snoop_decode.py`, potem odszyfrowane kluczem sesji).
+
+**Sterownik silnika** przedstawia się jako `CR S10R.250.FC 3.0`, nr seryjny
+`***REDACTED***` — sterownik Bafang serii „S" do silnika w piaście, **250 W**, wersja
+3.0. Sam silnik nie ma węzła na magistrali, więc jego kodu modelu w logu nie
+ma; to **tylny silnik w piaście Bafang** w systemie **36 V**.
+
+**Akumulator** (dane BMS, węzeł `0x04`):
+
+| parametr | wartość |
+|---|---|
+| układ ogniw | **10S5P** — 10 w szeregu × 5 równolegle = 50 ogniw |
+| napięcie | nominalnie 36 V (10 × 3,6 V), pełny ~42 V |
+| pojemność projektowa | **10 000 mAh ≈ 360 Wh** |
+| pojemność wyuczona | 10 467 mAh (pakiet w pełni sprawny) |
+| zdrowie (SOH) / cykle | **100 % / 18 cykli** |
+| odczyt przy 85 % | 40,6 V pakietu, ogniwa po ~4,06 V, 18–19 °C |
+| ogniwa | ~2000 mAh na sztukę → niemal na pewno format 18650 |
+
+**Pozostałe:** limit prędkości **25 km/h**, **5 poziomów** wspomagania, koła
+**20"** (obwód 1589 mm — zgodne ze składakiem „InPocket").
+
+### Zgodność z innymi rowerami
+
+Aplikacja mówi jednym protokołem: **Bafang CAN przez mostek Bluetooth
+PairLink**. Zadziała z innymi rowerami tej rodziny — takimi, które rozgłaszają
+tę samą usługę BLE (`49d554a6-…`; lista skanowania oznacza je jako „ROWER").
+Klucz szyfrowania w bibliotece jest wspólny dla wszystkich modułów PairLink,
+więc handshake przechodzi z każdym z nich. Niektóre rowery mogą wymagać PIN‑u
+(numeru ramy) przed przyjęciem komend — ten egzemplarz tego nie egzekwuje
+dla wspomagania i świateł.
+
+**Nie zadziała z:** Bosch, Shimano STEPS, Yamaha, Brose, TranzX, Ananda ani
+ze starszymi Bafangami na UART (BBS01/02/HD). Oryginalna apka obsługiwała
+dziewięć rodzin protokołów; tu zaimplementowana jest jedna.
+
+**Uwaga o bezpieczeństwie:** ten sam mechanizm oznacza, że każdy z tą (albo
+oryginalną) aplikacją może połączyć się z włączonym rowerem w zasięgu — nie
+ma parowania, a klucz jest wspólny. Nie da się tak uruchomić silnika bez
+pedałowania ani ukraść roweru, ale da się przełączyć poziom wspomagania lub
+światła. Oryginalna apka ma blokadę z PIN‑em (`APPController_SetPIN`);
+ta aplikacja jej nie używa.
+
 ### Biblioteka natywna
 
 Szyfrowanie realizuje `app/src/main/jniLibs/arm64-v8a/libnative-lib.so` (17 KB)
