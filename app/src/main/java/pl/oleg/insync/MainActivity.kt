@@ -163,6 +163,24 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         updateLightLabel()
         updateBatteryButton()
         cryptoSelfTest()
+        handleConnectExtra(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleConnectExtra(intent)
+    }
+
+    /**
+     * Hak diagnostyczny: `adb shell am start -n pl.oleg.insync/.MainActivity
+     * --es connect AA:BB:CC:DD:EE:FF` zleca połączenie z podanym adresem —
+     * pozwala przetestować usługę w tle bez skanowania i bez roweru w zasięgu.
+     */
+    private fun handleConnectExtra(intent: Intent?) {
+        val addr = intent?.getStringExtra("connect") ?: return
+        if (!BluetoothAdapter.checkBluetoothAddress(addr)) { log("zły adres: $addr"); return }
+        log("łączę z $addr (z intencji)")
+        connectTo(adapter.getRemoteDevice(addr))
     }
 
     override fun onStart() {

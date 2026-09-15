@@ -4,8 +4,35 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Błyskawica = wspomaganie elektryczne, w bezpiecznej strefie ikony -->
+    <!-- Naładowane koło: obręcz roweru z błyskawicą. Wszystko w bezpiecznej
+         strefie ikony adaptacyjnej (środkowe 66 dp). -->
+    <!-- cień pod kołem -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M60,26 L38,58 L52,58 L48,82 L72,48 L57,48 Z" />
+        android:fillColor="#40000000"
+        android:pathData="M54,84 m-24,0 a24,3 0 1,0 48,0 a24,3 0 1,0 -48,0" />
+    <!-- opona -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:fillColor="#00000000"
+        android:pathData="M54,54 m-27,0 a27,27 0 1,0 54,0 a27,27 0 1,0 -54,0" />
+    <!-- obręcz wewnętrzna -->
+    <path
+        android:strokeColor="#B3FFFFFF"
+        android:strokeWidth="1.5"
+        android:fillColor="#00000000"
+        android:pathData="M54,54 m-20,0 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0" />
+    <!-- szprychy (dwie pary, delikatne) -->
+    <path
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="1.5"
+        android:pathData="M54,34 L54,74 M34,54 L74,54 M40,40 L68,68 M68,40 L40,68" />
+    <!-- piasta pod błyskawicą, żeby przykryć szprychy -->
+    <path
+        android:fillColor="#1F6FEB"
+        android:pathData="M54,54 m-13,0 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0" />
+    <!-- błyskawica -->
+    <path
+        android:fillColor="#F5C542"
+        android:pathData="M60,33 L45,57 L54,57 L49,75 L64,50 L55,50 Z" />
 </vector>

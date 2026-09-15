@@ -196,7 +196,7 @@ class BikeService : Service(), BikeConnection.Listener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title ?: "InSync Rower")
             .setContentText(text)
             .setContentIntent(open)
