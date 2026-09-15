@@ -51,6 +51,12 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private lateinit var pbBattery: ProgressBar
     private lateinit var tvVoltage: TextView
     private lateinit var tvPower: TextView
+    private lateinit var tvRange: TextView
+    private lateinit var tvRangeAdaptive: TextView
+    private lateinit var tvBatteryInfo: TextView
+    private lateinit var tvTrip: TextView
+    private val range = RangeEstimator()
+    private lateinit var tvCadence: TextView
     private lateinit var tvPasLevel: TextView
     private lateinit var tvPasDots: TextView
     private lateinit var btnLight: Button
@@ -88,6 +94,11 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         pbBattery = findViewById(R.id.pbBattery)
         tvVoltage = findViewById(R.id.tvVoltage)
         tvPower = findViewById(R.id.tvPower)
+        tvRange = findViewById(R.id.tvRange)
+        tvRangeAdaptive = findViewById(R.id.tvRangeAdaptive)
+        tvBatteryInfo = findViewById(R.id.tvBatteryInfo)
+        tvTrip = findViewById(R.id.tvTrip)
+        tvCadence = findViewById(R.id.tvCadence)
         tvPasLevel = findViewById(R.id.tvPasLevel)
         tvPasDots = findViewById(R.id.tvPasDots)
         btnLight = findViewById(R.id.btnLight)
@@ -283,6 +294,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             if (state == BikeConnection.State.DISCONNECTED) {
                 tvSpeed.text = "0.0"
                 tvPower.text = "—"
+                range.reset()
                 if (detail != null) log("rozłączono: $detail")
             }
         }
@@ -291,13 +303,18 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     override fun onTelemetry(t: Telemetry) {
         main.post {
             if (t.hasLive) {
+                val powerW = t.voltageV * t.currentA
                 tvSpeed.text = "%.1f".format(t.speedKmh)
                 tvVoltage.text = "%.1f".format(t.voltageV)
-                tvPower.text = "%.0f".format(t.voltageV * t.currentA)
+                tvPower.text = "%.0f".format(powerW)
+                range.feed(t.speedKmh, powerW, System.currentTimeMillis())
             }
             if (t.hasBattery) {
                 tvBattery.text = "${t.batteryPercent} %"
                 pbBattery.progress = t.batteryPercent.coerceIn(0, 100)
+                tvRange.text = "%.0f km".format(t.rangeKm)
+                tvTrip.text = "%.1f km".format(t.tripKm)
+                tvCadence.text = "${t.cadenceRpm}"
                 val c = when {
                     t.batteryPercent <= 15 -> R.color.red
                     t.batteryPercent <= 35 -> R.color.amber
@@ -305,6 +322,29 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
                 }
                 tvBattery.setTextColor(ContextCompat.getColor(this, c))
                 pbBattery.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, c))
+            }
+            if (t.hasBms) {
+                // Zasięg z własnego pomiaru zużycia; zanim uzbiera się dystans,
+                // pokazujemy postęp, żeby było wiadomo, że liczy.
+                val c = range.whPerKm
+                val est = range.estimateKm(t.remainWh)
+                tvRangeAdaptive.text = when {
+                    est != null && c != null -> "wg jazdy: ~%.0f km · %.1f Wh/km".format(est, c)
+                    range.distanceKm > 0.0 -> "wg jazdy: zbieram dane (%.1f km)".format(range.distanceKm)
+                    else -> "wg jazdy: —  (%.0f Wh w baterii)".format(t.remainWh)
+                }
+                val sohColor = when {
+                    t.bmsSoh in 1..69 -> R.color.red
+                    t.bmsSoh in 70..84 -> R.color.amber
+                    else -> R.color.muted
+                }
+                tvBatteryInfo.text = buildString {
+                    append("zdrowie ${t.bmsSoh}%")
+                    if (t.bmsCycles > 0) append(" · ${t.bmsCycles} cykli")
+                    append(" · ${t.bmsTempC} °C")
+                    if (t.bmsFullMah > 0) append(" · %.1f Ah".format(t.bmsFullMah / 1000.0))
+                }
+                tvBatteryInfo.setTextColor(ContextCompat.getColor(this, sohColor))
             }
         }
     }

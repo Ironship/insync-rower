@@ -120,6 +120,96 @@ class BafangProtocolTest {
         assertTrue(t.hasBattery)
     }
 
+    @Test fun parse_range_trip_cadence_from_real_frame() {
+        // Prawdziwa ramka z logu: 02 98 32 00 08 55 00 00 00 00 00 a8 16
+        // bateria 85%, przebieg 0.00, kadencja 0, zasięg 0x16a8=5800*0.01=58 km
+        val t = Telemetry()
+        val frame = bytes(0x02, 0x98, 0x32, 0x00, 0x08, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0xA8, 0x16)
+        assertTrue(BafangProtocol.parseFrame(t, frame))
+        assertEquals(85, t.batteryPercent)
+        assertEquals(58.0, t.rangeKm, 0.001)
+        assertEquals(0.0, t.tripKm, 0.001)
+        assertEquals(0, t.cadenceRpm)
+    }
+
+    @Test fun parse_trip_and_cadence_scaling() {
+        // przebieg d1|d2<<8 = 0x04d2 = 1234 -> 12.34 km ; kadencja d3 = 72
+        val t = Telemetry()
+        val frame = bytes(0x02, 0x98, 0x32, 0x00, 0x08, 0x50, 0xD2, 0x04, 0x48, 0x00, 0x00, 0x94, 0x11)
+        assertTrue(BafangProtocol.parseFrame(t, frame))
+        assertEquals(12.34, t.tripKm, 0.001)
+        assertEquals(72, t.cadenceRpm)
+        assertEquals(45.0, t.rangeKm, 0.001)   // 0x1194 = 4500 -> 45 km
+    }
+
+    @Test fun parse_bms_capacity_and_soh_from_real_frame() {
+        // 04 f8 34 00 07 e3 28 f5 22 55 55 64 : pełna 0x28e3=10467 mAh,
+        // pozostała 0x22f5=8949 mAh, rel 85%, abs 85%, SOH 100%
+        val t = Telemetry()
+        val f = bytes(0x04, 0xF8, 0x34, 0x00, 0x07, 0xE3, 0x28, 0xF5, 0x22, 0x55, 0x55, 0x64)
+        assertTrue(BafangProtocol.parseFrame(t, f))
+        assertEquals(10467, t.bmsFullMah)
+        assertEquals(8949, t.bmsRemainMah)
+        assertEquals(85, t.bmsRelPercent)
+        assertEquals(85, t.bmsAbsPercent)
+        assertEquals(100, t.bmsSoh)
+        assertTrue(t.hasBms)
+    }
+
+    @Test fun parse_bms_current_voltage_temperature() {
+        // 04 f8 34 01 05 fb ff dd 0f 3a : prąd 0xfffb=-5 -> -0.05 A,
+        // napięcie 0x0fdd=4061 -> 40.61 V, temperatura 0x3a-40 = 18 °C
+        val t = Telemetry()
+        val f = bytes(0x04, 0xF8, 0x34, 0x01, 0x05, 0xFB, 0xFF, 0xDD, 0x0F, 0x3A)
+        assertTrue(BafangProtocol.parseFrame(t, f))
+        assertEquals(-0.05, t.bmsCurrentA, 0.001)
+        assertEquals(40.61, t.bmsVoltageV, 0.001)
+        assertEquals(18, t.bmsTempC)
+    }
+
+    @Test fun parse_bms_pack_layout_and_cycles() {
+        // 04 9a 64 00 04 0a 05 10 27 : 10S5P, projektowo 0x2710 = 10000 mAh
+        // 04 9a 64 01 06 12 00 00 00 00 00 : 18 cykli
+        val t = Telemetry()
+        assertTrue(BafangProtocol.parseFrame(t, bytes(0x04, 0x9A, 0x64, 0x00, 0x04, 0x0A, 0x05, 0x10, 0x27)))
+        assertEquals(10, t.bmsSeries)
+        assertEquals(5, t.bmsParallel)
+        assertEquals(10000, t.bmsDesignMah)
+        assertTrue(BafangProtocol.parseFrame(t, bytes(0x04, 0x9A, 0x64, 0x01, 0x06, 0x12, 0, 0, 0, 0, 0)))
+        assertEquals(18, t.bmsCycles)
+        assertEquals(36.0, t.nominalV, 0.001)
+    }
+
+    @Test fun remaining_energy_uses_learned_capacity_and_nominal_voltage() {
+        val t = Telemetry()
+        BafangProtocol.parseFrame(t, bytes(0x04, 0x9A, 0x64, 0x00, 0x04, 0x0A, 0x05, 0x10, 0x27))
+        BafangProtocol.parseFrame(t, bytes(0x04, 0xF8, 0x34, 0x00, 0x07, 0xE3, 0x28, 0xF5, 0x22, 0x55, 0x55, 0x64))
+        assertEquals(8.949 * 36.0, t.remainWh, 0.01)   // ~322 Wh
+    }
+
+    @Test fun range_estimator_learns_consumption_and_ignores_stops() {
+        val r = RangeEstimator()
+        var ts = 0L
+        // 2 minuty jazdy 20 km/h przy 250 W, próbka co sekundę
+        repeat(121) { r.feed(20.0, 250.0, ts); ts += 1000 }
+        assertEquals(20.0 * 120 / 3600, r.distanceKm, 0.001)     // 0.667 km
+        assertEquals(12.5, r.whPerKm!!, 0.01)                    // 250 W / 20 km/h
+        val est = r.estimateKm(322.0)!!
+        assertEquals(322.0 / 12.5, est, 0.1)                     // ~25.8 km
+        // postój przez minutę: dystans i zużycie bez zmian
+        repeat(60) { r.feed(0.0, 15.0, ts); ts += 1000 }
+        assertEquals(20.0 * 120 / 3600, r.distanceKm, 0.001)
+        assertEquals(12.5, r.whPerKm!!, 0.01)
+    }
+
+    @Test fun range_estimator_needs_minimum_distance() {
+        val r = RangeEstimator()
+        var ts = 0L
+        repeat(30) { r.feed(20.0, 250.0, ts); ts += 1000 }   // ~0.16 km
+        assertNull(r.estimateKm(322.0))
+        assertNull(RangeEstimator().estimateKm(322.0))
+    }
+
     @Test fun parse_ignores_unknown_group() {
         val t = Telemetry()
         val frame = bytes(0x00, 0x00, 0x77, 0x77, 0x08, 1, 2, 3, 4, 5, 6, 7, 8)

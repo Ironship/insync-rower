@@ -164,8 +164,11 @@ object BafangProtocol {
                 t.voltageV = le16(4) * 0.01
                 t.hasLive = true
             }
-            0x3200 -> { // bateria % / trip / kadencja / zasięg
+            0x3200 -> { // bateria % / przebieg / kadencja / zasięg (PlBleService 1020, 1683, 1691)
                 t.batteryPercent = d(0)
+                t.tripKm = le16(1) * 0.01        // numArr[6]|numArr[7]<<8
+                t.cadenceRpm = d(3)              // numArr[8]
+                t.rangeKm = le16(6) * 0.01       // numArr[11]|numArr[12]<<8
                 t.hasBattery = true
             }
             0x3206 -> { // poziom wspomagania (surowa wartość kontrolera)
@@ -173,6 +176,32 @@ object BafangProtocol {
             }
             0x3202 -> { // boost / walking
                 t.boost = d(0)
+            }
+            // --- BMS (węzeł baterii); offsety z PlBleService 1330-1350, 1723-1770 ---
+            0x3400 -> { // pojemność pełna/pozostała, %, SOH
+                if (frame.size < 12) return false
+                t.bmsFullMah = le16(0)
+                t.bmsRemainMah = le16(2)
+                t.bmsRelPercent = d(4)
+                t.bmsAbsPercent = d(5)
+                t.bmsSoh = d(6)
+                t.hasBms = true
+            }
+            0x3401 -> { // prąd (ze znakiem), napięcie, temperatura (offset -40)
+                if (frame.size < 10) return false
+                t.bmsCurrentA = le16(0).toShort() * 0.01
+                t.bmsVoltageV = le16(2) * 0.01
+                t.bmsTempC = d(4) - 40
+            }
+            0x6400 -> { // ogniwa w szeregu / równolegle, pojemność projektowa
+                if (frame.size < 9) return false
+                t.bmsSeries = d(0)
+                t.bmsParallel = d(1)
+                t.bmsDesignMah = le16(2)
+            }
+            0x6401 -> { // licznik cykli, odstępy ładowania (h)
+                if (frame.size < 11) return false
+                t.bmsCycles = le16(0)
             }
             else -> return false
         }
@@ -186,8 +215,32 @@ class Telemetry {
     var currentA: Double = 0.0
     var voltageV: Double = 0.0
     var batteryPercent: Int = 0
+    var rangeKm: Double = 0.0      // szacowany zasięg z kontrolera
+    var tripKm: Double = 0.0       // przebieg bieżącej trasy
+    var cadenceRpm: Int = 0
     var pasRaw: Int = 0
     var boost: Int = 0
     var hasLive: Boolean = false
     var hasBattery: Boolean = false
+
+    // BMS
+    var bmsFullMah: Int = 0        // pojemność wyuczona (pełna) — maleje z wiekiem
+    var bmsRemainMah: Int = 0
+    var bmsRelPercent: Int = 0
+    var bmsAbsPercent: Int = 0
+    var bmsSoh: Int = 0            // zdrowie baterii w %
+    var bmsCurrentA: Double = 0.0
+    var bmsVoltageV: Double = 0.0
+    var bmsTempC: Int = 0
+    var bmsSeries: Int = 0         // ogniw w szeregu (10 -> pakiet 36 V)
+    var bmsParallel: Int = 0
+    var bmsDesignMah: Int = 0      // pojemność projektowa
+    var bmsCycles: Int = 0
+    var hasBms: Boolean = false
+
+    /** Napięcie nominalne pakietu: 3,6 V na ogniwo w szeregu (36 V dla 10S). */
+    val nominalV: Double get() = if (bmsSeries > 0) bmsSeries * 3.6 else 36.0
+
+    /** Pozostała energia w Wh, z pozostałej pojemności BMS i napięcia nominalnego. */
+    val remainWh: Double get() = bmsRemainMah / 1000.0 * nominalV
 }

@@ -77,6 +77,78 @@
                 android:textColor="@color/muted"
                 android:textSize="18sp"
                 android:layout_marginTop="-6dp" />
+
+            <!-- pasek pod prędkością: zasięg / przebieg / kadencja -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="14dp"
+                android:layout_marginStart="20dp"
+                android:layout_marginEnd="20dp"
+                android:background="@color/stroke" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="12dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:baselineAligned="false">
+
+                <LinearLayout
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1.3" android:orientation="vertical" android:gravity="center">
+                    <TextView style="@style/Label.Muted"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="Zasięg" />
+                    <TextView
+                        android:id="@+id/tvRange"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="— km"
+                        android:textColor="@color/text"
+                        android:textSize="28sp"
+                        android:textStyle="bold"
+                        android:fontFeatureSettings="tnum" />
+                    <TextView
+                        android:id="@+id/tvRangeAdaptive"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="wg jazdy: —"
+                        android:textColor="@color/muted"
+                        android:textSize="12sp"
+                        android:fontFeatureSettings="tnum" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+                    <TextView style="@style/Label.Muted"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="Przebieg" />
+                    <TextView
+                        android:id="@+id/tvTrip"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="— km"
+                        android:textColor="@color/text"
+                        android:textSize="20sp"
+                        android:fontFeatureSettings="tnum" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+                    <TextView style="@style/Label.Muted"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="Kadencja" />
+                    <TextView
+                        android:id="@+id/tvCadence"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="—"
+                        android:textColor="@color/text"
+                        android:textSize="20sp"
+                        android:fontFeatureSettings="tnum" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Karty: bateria / napięcie / moc -->
@@ -115,6 +187,13 @@
                     android:max="100"
                     android:progress="0"
                     android:progressDrawable="@drawable/progress_battery" />
+                <TextView
+                    android:id="@+id/tvBatteryInfo"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="zdrowie —"
+                    android:textColor="@color/muted"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
