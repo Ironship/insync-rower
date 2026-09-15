@@ -13,15 +13,15 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android (v1) | **buduje się, testy przechodzą** |
-| łączenie + handshake szyfrowania | zaimplementowane |
-| kokpit: prędkość, bateria, napięcie | zaimplementowane (skalowania do potwierdzenia na rowerze) |
-| sterowanie: wspomaganie + światła | zaimplementowane |
-| test na żywo z rowerem | **do zrobienia** |
+| aplikacja Android | **v1.6**, buduje się, 25 testów przechodzi |
+| łączenie + handshake szyfrowania | **potwierdzone na żywo** |
+| kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
+| zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
+| BMS: zdrowie, cykle, temperatura, pojemność | **potwierdzone na żywo** |
+| sterowanie: wspomaganie + światła | **potwierdzone na żywo** |
 
-v1 jest przeznaczona do pierwszych testów na prawdziwym rowerze. Na dole ekranu
-biegnie podgląd surowych ramek — służy do potwierdzenia i dostrojenia
-skalowań telemetrii.
+Aplikacja jest używana z prawdziwym rowerem. Podgląd surowych ramek jest w
+zwijanej sekcji „Diagnostyka" na dole ekranu.
 
 ## Rower: Bafang CAN przez mostek PairLink
 
