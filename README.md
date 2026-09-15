@@ -19,9 +19,15 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
 | BMS: zdrowie, cykle, temperatura, pojemność | **potwierdzone na żywo** |
 | sterowanie: wspomaganie + światła | **potwierdzone na żywo** |
+| sesja w tle (usługa pierwszoplanowa, auto-reconnect) | zaimplementowane w v1.7 |
 
 Aplikacja jest używana z prawdziwym rowerem. Podgląd surowych ramek jest w
 zwijanej sekcji „Diagnostyka" na dole ekranu.
+
+Połączeniem zarządza usługa pierwszoplanowa (`BikeService`), więc sesja
+przeżywa zablokowanie ekranu — w pasku powiadomień jest stały wpis z
+prędkością, baterią i zasięgiem oraz przyciskiem „Rozłącz". Po utracie łącza
+apka łączy się ponownie sama.
 
 ## Rower: Bafang CAN przez mostek PairLink
 
