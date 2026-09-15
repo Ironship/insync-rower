@@ -50,6 +50,13 @@ class BikeConnection(
     // deszyfrowane; po nim kanały danych używają klucza dynamicznego.
     private var dynamicReady = false
     private var dynKey: ByteArray? = null
+    private var mtuDone = false
+
+    private fun gattStatusName(s: Int) = when (s) {
+        0 -> "OK"; 5 -> "INSUFFICIENT_AUTHENTICATION"; 8 -> "INSUFFICIENT_AUTHORIZATION"
+        13 -> "INVALID_ATTRIBUTE_LENGTH"; 15 -> "INSUFFICIENT_ENCRYPTION"; 133 -> "GATT_ERROR"
+        143 -> "CONNECTION_CONGESTED"; else -> "?"
+    }
 
     fun connect(device: BluetoothDevice) {
         listener.onState(State.CONNECTING, device.address)
@@ -121,15 +128,21 @@ class BikeConnection(
                 return@enqueue
             }
             @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 gatt?.writeCharacteristic(
                     ch, value,
                     BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                )
+                ) == android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                 ch.value = value
-                gatt?.writeCharacteristic(ch)
+                gatt?.writeCharacteristic(ch) == true
+            }
+            // Gdy stos odrzuci zapis od razu, callback nie przyjdzie — nie
+            // wolno wtedy zostawić kolejki w stanie "w toku".
+            if (!ok) {
+                listener.onLog("zapis ${uuid.toString().take(8)} odrzucony przez stos BT")
+                opDone()
             }
         }
     }
@@ -146,11 +159,16 @@ class BikeConnection(
             }
             gatt?.setCharacteristicNotification(ch, true)
             @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                gatt?.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt?.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                    android.bluetooth.BluetoothStatusCodes.SUCCESS
             } else {
                 cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                gatt?.writeDescriptor(cccd)
+                gatt?.writeDescriptor(cccd) == true
+            }
+            if (!ok) {
+                listener.onLog("włączenie powiadomień ${uuid.toString().take(8)} odrzucone przez stos BT")
+                opDone()
             }
         }
     }
@@ -161,7 +179,12 @@ class BikeConnection(
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 listener.onState(State.DISCOVERING)
-                main.post { g.discoverServices() }
+                listener.onLog("połączono (status=$status), negocjuję MTU…")
+                // Ramki telemetrii mają do 240 B — bez większego MTU przyszłyby
+                // obcięte do 20 B. Oryginał też negocjuje MTU przed odkryciem usług.
+                mtuDone = false
+                main.post { g.requestMtu(247) }
+                main.postDelayed({ if (!mtuDone) { mtuDone = true; listener.onLog("brak odpowiedzi MTU — odkrywam usługi mimo to"); g.discoverServices() } }, 2500)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 dynamicReady = false
                 ops.clear()
@@ -181,16 +204,35 @@ class BikeConnection(
             }
             listener.onState(State.HANDSHAKE)
             // Najpierw powiadomienia na obu kanałach, potem hello handshake.
+            // UWAGA: sendControl sam kolejkuje zapis — nie wolno go opakować
+            // w enqueue{}, bo zewnętrzna operacja nigdy by się nie skończyła
+            // i kolejka GATT stanęłaby na zawsze (objaw: "uzgadniam szyfrowanie"
+            // bez końca).
             enableNotify(BafangProtocol.CHAR_CAN_CONTROL)
             enableNotify(BafangProtocol.CHAR_CAN_RX)
-            enqueue { sendControl(BafangProtocol.handshakeHello()); }
+            sendControl(BafangProtocol.handshakeHello())
+            listener.onLog("hello wysłane, czekam na odpowiedź roweru…")
+            main.postDelayed({
+                if (!dynamicReady && gatt != null) {
+                    listener.onLog("brak odpowiedzi na hello po 8 s — sprawdź, czy rower jest włączony i nie połączony z inną apką")
+                }
+            }, 8000)
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            if (mtuDone) return
+            mtuDone = true
+            listener.onLog("MTU=$mtu (status=$status), odkrywam usługi…")
+            main.post { g.discoverServices() }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) listener.onLog("CCCD write status=$status (${gattStatusName(status)})")
             opDone()
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (status != BluetoothGatt.GATT_SUCCESS) listener.onLog("write ${c.uuid.toString().take(8)} status=$status (${gattStatusName(status)})")
             opDone()
         }
 
@@ -230,7 +272,7 @@ class BikeConnection(
                     dynKey = key
                     dynamicReady = true
                     listener.onLog("klucz dynamiczny ustawiony")
-                    enqueue { sendControl(BafangProtocol.handshakeConfirm()) }
+                    sendControl(BafangProtocol.handshakeConfirm())
                 } else {
                     listener.onLog("odpowiedź handshake nie pasuje: ${pt.toHex()}")
                 }
@@ -238,8 +280,10 @@ class BikeConnection(
             9 -> { // READY
                 listener.onState(State.READY)
                 listener.onLog("rower gotowy")
+                // Jak oryginał: zapytaj o tryb szyfrowania kanału (odp. 0x13 xx).
+                sendControl(BafangProtocol.genCmd(0x12, null))
             }
-            19 -> listener.onLog("kanał szyfrowania potwierdzony")
+            19 -> listener.onLog("kanał szyfrowania: tryb ${if (pt.size > 1) pt[1].toInt() else -1}")
         }
     }
 
