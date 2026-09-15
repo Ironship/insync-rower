@@ -1,6 +1,7 @@
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 // Podpis release brany z pliku keystore, jeśli istnieje (poza repozytorium).
@@ -19,8 +20,8 @@ android {
         applicationId 'pl.oleg.insync'
         minSdk 26
         targetSdk 36
-        versionCode 9
-        versionName '1.8'
+        versionCode 11
+        versionName '2.0'
         // Rower jest ARM64; ograniczamy pakiet do jedynej dostarczonej biblioteki.
         ndk { abiFilters 'arm64-v8a' }
     }
@@ -43,6 +44,10 @@ android {
         }
     }
 
+    buildFeatures {
+        compose true
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -62,6 +67,14 @@ android {
 dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
-    implementation 'androidx.activity:activity-ktx:1.9.3'
+    implementation 'androidx.activity:activity-ktx:1.10.1'
+
+    // UI: Jetpack Compose + Material 3 (dynamiczny kolor systemu)
+    implementation platform('androidx.compose:compose-bom:2025.06.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+
     testImplementation 'junit:junit:4.13.2'
 }

@@ -12,7 +12,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,61 +20,31 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.view.View
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.ProgressBar
-import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import pl.oleg.insync.ui.CockpitActions
+import pl.oleg.insync.ui.CockpitScreen
+import pl.oleg.insync.ui.InsyncTheme
 
 /**
- * Kokpit: stan połączenia, prędkość, bateria/napięcie/moc, zasięg,
- * wspomaganie, światła. Połączeniem zarządza [BikeService] (usługa
- * pierwszoplanowa), więc sesja przeżywa zablokowanie ekranu — ten ekran
- * tylko podpina się do usługi i pokazuje jej stan.
+ * Ekran kokpitu (Compose, Material 3). Połączeniem zarządza [BikeService]
+ * (usługa pierwszoplanowa) — ten ekran podpina się do niej i odzwierciedla
+ * jej stan w [UiState].
  */
 @SuppressLint("MissingPermission")
-class MainActivity : ComponentActivity(), BikeConnection.Listener {
+class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitActions {
 
     private val main = Handler(Looper.getMainLooper())
+    private val state = UiState()
     private lateinit var adapter: BluetoothAdapter
     private var service: BikeService? = null
     private var bound = false
-    private var connected = false
 
     private class Seen(val device: BluetoothDevice, var name: String, var rssi: Int, var bike: Boolean)
     private val found = LinkedHashMap<String, Seen>()
-    private var scanning = false
-
-    // stan sterowania
-    private var pasIndex = 1          // 0=WALK, 1=off, 2..=poziomy
-    private var pasNum = 5
-    private var headlight = false
-
-    private lateinit var tvStatusPill: TextView
-    private lateinit var tvSpeed: TextView
-    private lateinit var tvBattery: TextView
-    private lateinit var pbBattery: ProgressBar
-    private lateinit var tvVoltage: TextView
-    private lateinit var tvPower: TextView
-    private lateinit var tvRange: TextView
-    private lateinit var tvRangeAdaptive: TextView
-    private lateinit var tvBatteryInfo: TextView
-    private lateinit var tvTrip: TextView
-    private lateinit var tvCadence: TextView
-    private lateinit var tvPasLevel: TextView
-    private lateinit var tvPasDots: TextView
-    private lateinit var btnLight: Button
-    private lateinit var btnConnect: Button
-    private lateinit var btnBattery: Button
-    private lateinit var tvDiagToggle: TextView
-    private lateinit var layoutDiag: View
-    private lateinit var tvLog: TextView
-
-    private val logLines = ArrayDeque<String>()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -96,7 +65,6 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             service = svc
             bound = true
             svc.ui = this@MainActivity
-            // Odśwież kokpit stanem, który usługa trzymała, gdy ekran był schowany.
             onState(svc.state, null)
             svc.telemetry?.let { onTelemetry(it) }
         }
@@ -110,58 +78,14 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
-        // Android 15+ rysuje aplikację pod belką statusu i nawigacji
-        // (edge-to-edge). Odsuwamy treść o wysokość pasków systemowych.
-        val root = findViewById<View>(R.id.root)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            v.setPadding(0, bars.top, 0, bars.bottom)
-            insets
-        }
-
-        tvStatusPill = findViewById(R.id.tvStatusPill)
-        tvSpeed = findViewById(R.id.tvSpeed)
-        tvBattery = findViewById(R.id.tvBattery)
-        pbBattery = findViewById(R.id.pbBattery)
-        tvVoltage = findViewById(R.id.tvVoltage)
-        tvPower = findViewById(R.id.tvPower)
-        tvRange = findViewById(R.id.tvRange)
-        tvRangeAdaptive = findViewById(R.id.tvRangeAdaptive)
-        tvBatteryInfo = findViewById(R.id.tvBatteryInfo)
-        tvTrip = findViewById(R.id.tvTrip)
-        tvCadence = findViewById(R.id.tvCadence)
-        tvPasLevel = findViewById(R.id.tvPasLevel)
-        tvPasDots = findViewById(R.id.tvPasDots)
-        btnLight = findViewById(R.id.btnLight)
-        btnConnect = findViewById(R.id.btnConnect)
-        btnBattery = findViewById(R.id.btnBattery)
-        tvDiagToggle = findViewById(R.id.tvDiagToggle)
-        layoutDiag = findViewById(R.id.layoutDiag)
-        tvLog = findViewById(R.id.tvLog)
-
+        enableEdgeToEdge()
         val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         adapter = bm.adapter
 
-        btnConnect.setOnClickListener {
-            if (connected) disconnectSession() else ensurePermissionsThenScan()
-        }
-        findViewById<Button>(R.id.btnPasUp).setOnClickListener { changePas(+1) }
-        findViewById<Button>(R.id.btnPasDown).setOnClickListener { changePas(-1) }
-        btnLight.setOnClickListener { toggleLight() }
-        findViewById<Button>(R.id.btnTestLog).setOnClickListener { runReplay(showDialog = true) }
-        btnBattery.setOnClickListener { requestIgnoreBatteryOptimizations() }
-        tvDiagToggle.setOnClickListener {
-            val open = layoutDiag.visibility != View.VISIBLE
-            layoutDiag.visibility = if (open) View.VISIBLE else View.GONE
-            tvDiagToggle.text = if (open) "Diagnostyka  ▾" else "Diagnostyka  ▸"
-        }
+        setContent { InsyncTheme { CockpitScreen(state, this) } }
 
-        setPill(BikeConnection.State.DISCONNECTED)
-        updatePasLabel()
-        updateLightLabel()
-        updateBatteryButton()
+        setStatus(BikeConnection.State.DISCONNECTED)
+        state.showBatteryButton = !isIgnoringBatteryOptimizations()
         cryptoSelfTest()
         handleConnectExtra(intent)
     }
@@ -169,18 +93,6 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleConnectExtra(intent)
-    }
-
-    /**
-     * Hak diagnostyczny: `adb shell am start -n pl.oleg.insync/.MainActivity
-     * --es connect AA:BB:CC:DD:EE:FF` zleca połączenie z podanym adresem —
-     * pozwala przetestować usługę w tle bez skanowania i bez roweru w zasięgu.
-     */
-    private fun handleConnectExtra(intent: Intent?) {
-        val addr = intent?.getStringExtra("connect") ?: return
-        if (!BluetoothAdapter.checkBluetoothAddress(addr)) { log("zły adres: $addr"); return }
-        log("łączę z $addr (z intencji)")
-        connectTo(adapter.getRemoteDevice(addr))
     }
 
     override fun onStart() {
@@ -195,6 +107,29 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             unbindService(serviceConn)
             bound = false
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        state.showBatteryButton = !isIgnoringBatteryOptimizations()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (state.scanning) adapter.bluetoothLeScanner?.stopScan(scanCallback)
+        // Połączenia NIE zamykamy — należy do usługi i ma przeżyć zamknięcie ekranu.
+    }
+
+    /**
+     * Hak diagnostyczny: `adb shell am start -n pl.oleg.insync/.MainActivity
+     * --es connect AA:BB:CC:DD:EE:FF` zleca połączenie z podanym adresem —
+     * pozwala przetestować usługę w tle bez skanowania i bez roweru w zasięgu.
+     */
+    private fun handleConnectExtra(intent: Intent?) {
+        val addr = intent?.getStringExtra("connect") ?: return
+        if (!BluetoothAdapter.checkBluetoothAddress(addr)) { log("zły adres: $addr"); return }
+        log("łączę z $addr (z intencji)")
+        connectTo(addr)
     }
 
     // --- uprawnienia --------------------------------------------------------
@@ -226,38 +161,12 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         return pm.isIgnoringBatteryOptimizations(packageName)
     }
 
-    private fun updateBatteryButton() {
-        btnBattery.visibility = if (isIgnoringBatteryOptimizations()) View.GONE else View.VISIBLE
-    }
-
-    /**
-     * Prosi system o wyłączenie optymalizacji baterii dla apki. Usługa
-     * pierwszoplanowa działa i bez tego, ale na niektórych telefonach
-     * agresywne oszczędzanie potrafi spowolnić BLE w tle.
-     */
-    private fun requestIgnoreBatteryOptimizations() {
-        try {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(Uri.parse("package:$packageName"))
-            )
-        } catch (t: Throwable) {
-            toast("Nie udało się otworzyć ustawień baterii")
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        updateBatteryButton()
-    }
-
     // --- skanowanie ---------------------------------------------------------
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val dev = result.device
             val name = result.scanRecord?.deviceName ?: dev.name ?: return
-            // Rower rozgłasza usługę PairLink albo ma nazwę z rodziny Bafang/INSYNC.
             val advertisesService = result.scanRecord?.serviceUuids
                 ?.any { it.uuid == BafangProtocol.SERVICE } == true
             val bikeName = Regex("insync|bafang|e-?bike|pairlink|inpocket", RegexOption.IGNORE_CASE)
@@ -275,93 +184,79 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     private fun startScan() {
         if (!adapter.isEnabled) { toast("Włącz Bluetooth"); return }
-        if (scanning) return
+        if (state.scanning) return
         found.clear()
-        scanning = true
-        setPillText("Szukam…", R.color.amber)
-        btnConnect.isEnabled = false
+        state.devices = null
+        state.scanning = true
+        setStatus("Szukam…", StatusKind.Busy)
         adapter.bluetoothLeScanner?.startScan(scanCallback)
         main.postDelayed({ stopScanAndPick() }, 6000)
     }
 
     private fun stopScanAndPick() {
-        if (!scanning) return
-        scanning = false
-        btnConnect.isEnabled = true
+        if (!state.scanning) return
+        state.scanning = false
         adapter.bluetoothLeScanner?.stopScan(scanCallback)
         if (found.isEmpty()) {
-            setPillText("Nie znaleziono", R.color.red)
+            setStatus("Nie znaleziono", StatusKind.Error)
             toast("Nie znaleziono urządzeń — włącz rower i spróbuj ponownie")
             return
         }
-        // Rower na górze, potem wg siły sygnału (najbliższe najpierw). Lista
-        // w dialogu przewija się sama, więc dziesiątki urządzeń nie przeszkadzają.
-        val devices = found.values.sortedWith(compareByDescending<Seen> { it.bike }.thenByDescending { it.rssi })
-        val labels = devices.map { s ->
-            val tag = if (s.bike) "🚲 " else ""
-            "$tag${s.name}   ${s.rssi} dBm\n${s.device.address}"
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Wybierz rower (${devices.size})")
-            .setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)) { _, i ->
-                connectTo(devices[i].device)
-            }
-            .setNeutralButton("Skanuj ponownie") { _, _ -> startScan() }
-            .setOnCancelListener { setPill(BikeConnection.State.DISCONNECTED) }
-            .show()
+        // Rower na górze, potem wg siły sygnału (najbliższe najpierw).
+        state.devices = found.values
+            .sortedWith(compareByDescending<Seen> { it.bike }.thenByDescending { it.rssi })
+            .map { DeviceRow(it.device.address, it.name, it.rssi, it.bike) }
+        setStatus(BikeConnection.State.DISCONNECTED)
     }
 
     /** Zleca połączenie usłudze pierwszoplanowej — to ona jest jego właścicielem. */
-    private fun connectTo(device: BluetoothDevice) {
+    private fun connectTo(address: String) {
         ensureNotificationPermission()
         val i = Intent(this, BikeService::class.java)
             .setAction(BikeService.ACTION_CONNECT)
-            .putExtra(BikeService.EXTRA_ADDRESS, device.address)
+            .putExtra(BikeService.EXTRA_ADDRESS, address)
         ContextCompat.startForegroundService(this, i)
-        setPill(BikeConnection.State.CONNECTING)
+        setStatus(BikeConnection.State.CONNECTING)
     }
 
-    private fun disconnectSession() {
+    // --- akcje z ekranu -----------------------------------------------------
+
+    override fun onConnect() = ensurePermissionsThenScan()
+
+    override fun onDisconnect() {
         startService(Intent(this, BikeService::class.java).setAction(BikeService.ACTION_DISCONNECT))
     }
 
-    // --- sterowanie ---------------------------------------------------------
-
-    private fun changePas(delta: Int) {
-        val max = BafangProtocol.pasTable(pasNum).size - 1
-        pasIndex = (pasIndex + delta).coerceIn(0, max)
-        updatePasLabel()
-        service?.setPasAndLight(pasIndex, headlight, pasNum)
+    override fun onPas(index: Int) {
+        val max = BafangProtocol.pasTable(state.pasNum).size - 1
+        state.pasIndex = index.coerceIn(0, max)
+        service?.setPasAndLight(state.pasIndex, state.headlight, state.pasNum)
     }
 
-    private fun toggleLight() {
-        headlight = !headlight
-        updateLightLabel()
-        service?.setPasAndLight(pasIndex, headlight, pasNum)
+    override fun onLight(on: Boolean) {
+        state.headlight = on
+        service?.setPasAndLight(state.pasIndex, state.headlight, state.pasNum)
     }
 
-    private fun updatePasLabel() {
-        val levels = BafangProtocol.pasTable(pasNum).size - 2   // bez WALK i "off"
-        tvPasLevel.text = when (pasIndex) { 0 -> "WALK"; 1 -> "0"; else -> "${pasIndex - 1}" }
-        val filled = (pasIndex - 1).coerceIn(0, levels)
-        tvPasDots.text = buildString {
-            for (i in 1..levels) {
-                if (i > 1) append(' ')
-                append(if (i <= filled) '●' else '○')
-            }
-        }
-        tvPasDots.setTextColor(ContextCompat.getColor(this, if (filled > 0) R.color.accent else R.color.muted))
+    override fun onDeviceChosen(address: String) {
+        state.devices = null
+        connectTo(address)
     }
 
-    private fun updateLightLabel() {
-        if (headlight) {
-            btnLight.text = "Światła włączone"
-            btnLight.background = ContextCompat.getDrawable(this, R.drawable.btn_light_on)
-            btnLight.setTextColor(ContextCompat.getColor(this, R.color.ink))
-        } else {
-            btnLight.text = "Światła wyłączone"
-            btnLight.background = ContextCompat.getDrawable(this, R.drawable.btn_secondary)
-            btnLight.setTextColor(ContextCompat.getColor(this, R.color.text))
+    override fun onRescan() { state.devices = null; startScan() }
+
+    override fun onDismissDevices() { state.devices = null }
+
+    override fun onTestLog() = runReplay(showDialog = true)
+
+    override fun onBatteryOpt() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        } catch (t: Throwable) {
+            toast("Nie udało się otworzyć ustawień baterii")
         }
     }
 
@@ -398,13 +293,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
                 val rep = LogReplay.run(frames)
                 main.post {
                     rep.summary().lines().forEach { report(it) }
-                    if (showDialog) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Test protokołu na logu (${frames.size} ramek)")
-                            .setMessage(rep.summary())
-                            .setPositiveButton("OK", null)
-                            .show()
-                    }
+                    if (showDialog) state.replayReport = "Ramek: ${frames.size}\n\n" + rep.summary()
                 }
             } catch (t: Throwable) {
                 main.post { report("replay błąd: ${t.javaClass.simpleName}: ${t.message}") }
@@ -414,17 +303,13 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     // --- callbacki połączenia (przekazywane przez usługę) ---------------------
 
-    override fun onState(state: BikeConnection.State, detail: String?) {
+    override fun onState(s: BikeConnection.State, detail: String?) {
         main.post {
-            connected = state == BikeConnection.State.READY
-            btnConnect.text = if (connected) "Rozłącz" else "Szukaj roweru"
-            btnConnect.background = ContextCompat.getDrawable(
-                this, if (connected) R.drawable.btn_secondary else R.drawable.btn_primary
-            )
-            setPill(state)
-            if (state == BikeConnection.State.DISCONNECTED) {
-                tvSpeed.text = "0.0"
-                tvPower.text = "—"
+            state.connected = s == BikeConnection.State.READY
+            setStatus(s)
+            if (s == BikeConnection.State.DISCONNECTED) {
+                state.hasLive = false
+                state.speedKmh = 0.0
                 if (detail != null) log("rozłączono: $detail")
             }
         }
@@ -434,48 +319,33 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         main.post {
             val range = service?.range
             if (t.hasLive) {
-                val powerW = t.voltageV * t.currentA
-                tvSpeed.text = "%.1f".format(t.speedKmh)
-                tvVoltage.text = "%.1f".format(t.voltageV)
-                tvPower.text = "%.0f".format(powerW)
+                state.hasLive = true
+                state.speedKmh = t.speedKmh
+                state.voltageV = t.voltageV
+                state.powerW = t.voltageV * t.currentA
             }
             if (t.hasBattery) {
-                tvBattery.text = "${t.batteryPercent} %"
-                pbBattery.progress = t.batteryPercent.coerceIn(0, 100)
-                tvRange.text = if (t.rangeValid) "%.0f km".format(t.rangeKm) else "— km"
-                tvTrip.text = "%.1f km".format(t.tripKm)
-                tvCadence.text = "${t.cadenceRpm}"
-                val c = when {
-                    t.batteryPercent <= 15 -> R.color.red
-                    t.batteryPercent <= 35 -> R.color.amber
-                    else -> R.color.green
-                }
-                tvBattery.setTextColor(ContextCompat.getColor(this, c))
-                pbBattery.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, c))
+                state.hasBattery = true
+                state.batteryPct = t.batteryPercent
+                state.rangeValid = t.rangeValid
+                state.rangeKm = t.rangeKm
+                state.tripKm = t.tripKm
+                state.cadence = t.cadenceRpm
             }
             if (t.hasBms) {
-                // Zasięg z własnego pomiaru zużycia (estymator żyje w usłudze,
-                // więc liczy dalej, gdy ekran jest zablokowany).
+                state.hasBms = true
+                state.soh = t.bmsSoh
+                state.cycles = t.bmsCycles
+                state.tempC = t.bmsTempC
+                state.fullAh = t.bmsFullMah / 1000.0
                 val c = range?.whPerKm
                 val est = range?.estimateKm(t.remainWh)
                 val dist = range?.distanceKm ?: 0.0
-                tvRangeAdaptive.text = when {
-                    est != null && c != null -> "wg jazdy: ~%.0f km · %.1f Wh/km".format(est, c)
-                    dist > 0.0 -> "wg jazdy: po 300 m (%.0f m)".format(dist * 1000)
-                    else -> "wg jazdy: po 300 m · %.0f Wh".format(t.remainWh)
+                state.rangeAdaptive = when {
+                    est != null && c != null -> "wg jazdy ~%.0f km  ·  %.1f Wh/km  ·  przebieg %.1f km".format(est, c, t.tripKm)
+                    dist > 0.0 -> "wg jazdy po 300 m (%.0f m)  ·  przebieg %.1f km".format(dist * 1000, t.tripKm)
+                    else -> "wg jazdy po 300 m  ·  %.0f Wh w baterii".format(t.remainWh)
                 }
-                val sohColor = when {
-                    t.bmsSoh in 1..69 -> R.color.red
-                    t.bmsSoh in 70..84 -> R.color.amber
-                    else -> R.color.muted
-                }
-                tvBatteryInfo.text = buildString {
-                    append("zdrowie ${t.bmsSoh}%")
-                    if (t.bmsCycles > 0) append(" · ${t.bmsCycles} cykli")
-                    append(" · ${t.bmsTempC} °C")
-                    if (t.bmsFullMah > 0) append(" · %.1f Ah".format(t.bmsFullMah / 1000.0))
-                }
-                tvBatteryInfo.setTextColor(ContextCompat.getColor(this, sohColor))
             }
         }
     }
@@ -489,28 +359,26 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         main.post { log(message) }
     }
 
-    // --- pomocnicze UI ------------------------------------------------------
+    // --- pomocnicze ---------------------------------------------------------
 
-    private fun setPill(state: BikeConnection.State) {
-        when (state) {
-            BikeConnection.State.CONNECTING -> setPillText("Łączę…", R.color.amber)
-            BikeConnection.State.DISCOVERING -> setPillText("Odkrywam usługi…", R.color.amber)
-            BikeConnection.State.HANDSHAKE -> setPillText("Uzgadniam szyfrowanie…", R.color.amber)
-            BikeConnection.State.READY -> setPillText("Połączono", R.color.green)
-            BikeConnection.State.DISCONNECTED -> setPillText("Rozłączono", R.color.muted)
+    private fun setStatus(s: BikeConnection.State) {
+        when (s) {
+            BikeConnection.State.CONNECTING -> setStatus("Łączę…", StatusKind.Busy)
+            BikeConnection.State.DISCOVERING -> setStatus("Odkrywam usługi…", StatusKind.Busy)
+            BikeConnection.State.HANDSHAKE -> setStatus("Uzgadniam szyfrowanie…", StatusKind.Busy)
+            BikeConnection.State.READY -> setStatus("Połączono", StatusKind.Ok)
+            BikeConnection.State.DISCONNECTED -> setStatus("Rozłączono", StatusKind.Idle)
         }
     }
 
-    private fun setPillText(text: String, colorRes: Int) {
-        val c = ContextCompat.getColor(this, colorRes)
-        tvStatusPill.text = "●  $text"
-        tvStatusPill.setTextColor(c)
+    private fun setStatus(text: String, kind: StatusKind) {
+        state.status = text
+        state.statusKind = kind
     }
 
     private fun log(line: String) {
-        logLines.addLast(line)
-        while (logLines.size > 200) logLines.removeFirst()
-        tvLog.text = logLines.joinToString("\n")
+        state.log.add(line)
+        while (state.log.size > 200) state.log.removeAt(0)
     }
 
     /** Do UI i do logcat (tag INSYNC) — pozwala zweryfikować zdalnie przez adb. */
@@ -521,10 +389,4 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     private fun toast(s: String) =
         android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
-
-    override fun onDestroy() {
-        super.onDestroy()
-        if (scanning) adapter.bluetoothLeScanner?.stopScan(scanCallback)
-        // Połączenia NIE zamykamy — należy do usługi i ma przeżyć zamknięcie ekranu.
-    }
 }

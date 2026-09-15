@@ -13,7 +13,7 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v1.6**, buduje się, 25 testów przechodzi |
+| aplikacja Android | **v2.0** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu), 25 testów przechodzi |
 | łączenie + handshake szyfrowania | **potwierdzone na żywo** |
 | kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
@@ -105,7 +105,12 @@ app/src/main/
   java/pl/oleg/insync/
     BafangProtocol.kt                        framing, handshake, parser, komendy
     BikeConnection.kt                        BLE GATT + kolejka + szyfrowanie
-    MainActivity.kt                          skan, kokpit, sterowanie
+    BikeService.kt                           usługa pierwszoplanowa, auto-reconnect
+    RangeEstimator.kt                        zasięg „wg jazdy" (Wh/km × BMS)
+    MainActivity.kt                          skan, uprawnienia, spięcie z usługą
+    UiState.kt                               obserwowalny stan ekranu
+    ui/CockpitScreen.kt                      kokpit — Compose + Material 3
+    ui/Theme.kt                              dynamiczny kolor (Material You)
   jniLibs/arm64-v8a/libnative-lib.so         oryginalna biblioteka szyfrująca
 app/src/test/                                testy logiki protokołu
 docs/PROTOKOL.md                             pełna analiza protokołu
