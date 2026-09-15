@@ -49,6 +49,7 @@ class BikeConnection(
     // Kanał szyfrowania negocjowany w handshake. Przed handshake dane nie są
     // deszyfrowane; po nim kanały danych używają klucza dynamicznego.
     private var dynamicReady = false
+    private var dynKey: ByteArray? = null
 
     fun connect(device: BluetoothDevice) {
         listener.onState(State.CONNECTING, device.address)
@@ -104,6 +105,7 @@ class BikeConnection(
 
     private fun sendOnData(plain: ByteArray) {
         val enc = if (dynamicReady) {
+            dynKey?.let { native.setDynamicKey(it) }
             native.bafangEncry(plain, plain.size, BafangProtocol.KEY_DYNAMIC) ?: return
         } else plain
         writeChar(BafangProtocol.CHAR_CAN_TX, enc)
@@ -221,9 +223,11 @@ class BikeConnection(
         if (pt.isEmpty()) return
         when (pt[0].toInt()) {
             2 -> { // rower przysłał losowość -> zbuduj klucz dynamiczny
-                val key = BafangProtocol.buildDynamicKey(pt)
+                // Ziarno = to, które wysłaliśmy w hello (DYNC_RAND1).
+                val key = BafangProtocol.buildDynamicKey(pt, BafangProtocol.DYNC_RAND1)
                 if (key != null) {
                     native.setDynamicKey(key)
+                    dynKey = key
                     dynamicReady = true
                     listener.onLog("klucz dynamiczny ustawiony")
                     enqueue { sendControl(BafangProtocol.handshakeConfirm()) }
@@ -240,9 +244,11 @@ class BikeConnection(
     }
 
     private fun handleData(raw: ByteArray) {
-        val bytes = if (dynamicReady && raw.size % 16 == 0) {
-            native.bafangDecry(raw, raw.size, BafangProtocol.KEY_DYNAMIC) ?: raw
-        } else raw
+        if (!dynamicReady || raw.size % 16 != 0) return
+        // Dane to strumień ramek CAN dopełniony zerami (nie PKCS) — dlatego
+        // NoPadding. setDynamicKey powtarzamy przed każdą ramką, jak oryginał.
+        dynKey?.let { native.setDynamicKey(it) }
+        val bytes = native.bafangDecryNoPadding(raw, raw.size, BafangProtocol.KEY_DYNAMIC) ?: return
         // Odszyfrowany bufor może zawierać kilka ramek CAN sklejonych po sobie:
         // każda ma długość bajt[4] + 5, reszta to dopełnienie.
         var i = 0

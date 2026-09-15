@@ -181,3 +181,40 @@ Warstwę szyfrowania trzeba obsłużyć. Najprościej i w pełni legalnie
 `com.pairlink.lib.NativeHelper` z pięcioma metodami `native` i wczytać `.so`.
 Alternatywa (czysta reimplementacja krypto) wymaga odzyskania klucza z kodu
 ARM64 — dużo pracy, bez realnej przewagi.
+
+---
+
+# ZWERYFIKOWANE end-to-end (na telefonie, na prawdziwym logu)
+
+Cała ścieżka potwierdzona na Pixelu 9 Pro XL przez oryginalną `.so`,
+odtwarzając 8-minutowy log jazdy (10 360 ramek RX):
+
+- **biblioteka `.so` działa poza oryginalną apką** (self-test roundtrip),
+- **handshake**: fixed-decrypt CONTROL → odpowiedź `02 …` → klucz dynamiczny,
+- **13 642 ramki CAN** rozszyfrowane, **6806** rozpoznanej telemetrii,
+- odczyty realne: **prędkość do 20,9 km/h**, **bateria 85%**, **napięcie do 40,4 V**.
+
+## Dwie poprawki, które okazały się kluczowe
+
+1. **`dyncRand1` jest losowane per sesja, nie stałe.** Aplikacja generuje
+   4 losowe bajty, wysyła je w komendzie hello (`01 xx xx xx xx` na CONTROL)
+   i z tych samych bajtów buduje klucz dynamiczny. W logu widać różne ziarna
+   (`43 6b 6f 0f`, `d1 d4 43 46`…). Klucz trzeba budować z ziarna, które
+   faktycznie poszło w hello. Na żywo wysyłamy własne ziarno i z niego
+   budujemy — rower dostaje je w hello i liczy ten sam klucz.
+
+2. **Kanały danych: `bafangDecryNoPadding` / `bafangEncryNoPadding`.**
+   Wariant z dopełnieniem (`bafangDecry`) próbuje zdjąć PKCS i zwraca `null`,
+   bo telemetria to strumień ramek CAN dopełniony zerami, nie PKCS. Handshake
+   (CONTROL) używa wariantu z dopełnieniem. `setDynamicKey` wołamy przed
+   każdą operacją na kanale danych, jak oryginał.
+
+## Zweryfikowana ramka telemetrii (przykłady z logu)
+
+```
+02 98 32 01 08 00 00 00 00 c1 0f 3a 28   prędkość/prąd/napięcie (sub 0x01)
+02 98 32 00 08 55 …                       bateria 0x55=85% (sub 0x00)
+02 98 32 06 01 15                          poziom wspomagania (sub 0x06)
+```
+node=0x02, [1]=0x98, [2]=cmd=0x32, [3]=sub, [4]=DLC, [5..]=dane.
+Napięcie: `d4|d5<<8` × 0.01 → `0x0fc1` = 40,33 V.

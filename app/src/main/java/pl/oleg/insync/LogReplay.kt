@@ -20,6 +20,7 @@ class ReplayReport {
     var minVoltage = Double.MAX_VALUE
     var maxVoltage = 0.0
     val samples = ArrayList<String>()
+    val diag = ArrayList<String>()
 
     fun summary(): String = buildString {
         appendLine("ramki CONTROL:            $controlFrames")
@@ -35,6 +36,11 @@ class ReplayReport {
         appendLine()
         appendLine("--- próbki odszyfrowanych ramek CAN ---")
         samples.take(12).forEach { appendLine(it) }
+        if (diag.isNotEmpty()) {
+            appendLine()
+            appendLine("--- diagnostyka RX ---")
+            diag.forEach { appendLine(it) }
+        }
     }
 }
 
@@ -52,6 +58,8 @@ object LogReplay {
         val r = ReplayReport()
         val t = Telemetry()
         var dynamicReady = false
+        var dynKey: ByteArray? = null
+        var seed: ByteArray = BafangProtocol.DYNC_RAND1
 
         for (f in frames) {
             when {
@@ -59,11 +67,17 @@ object LogReplay {
                     if (f.bytes.size % 16 != 0) continue
                     r.controlFrames++
                     val pt = native.bafangDecry(f.bytes, f.bytes.size, BafangProtocol.KEY_FIXED) ?: continue
+                    if (r.diag.size < 20) r.diag.add("CTRL ${if (f.isRx) "RX" else "TX"} dec: ${pt.hex()}")
+                    // Hello (cmd 0x01) niesie ziarno klucza — przechwyć je.
+                    if (!f.isRx && pt.size >= 5 && pt[0].toInt() == 1) {
+                        seed = pt.copyOfRange(1, 5)
+                    }
                     if (f.isRx && pt.isNotEmpty() && pt[0].toInt() == 2) {
                         r.handshakeResponseSeen = true
-                        val key = BafangProtocol.buildDynamicKey(pt)
+                        val key = BafangProtocol.buildDynamicKey(pt, seed)
                         if (key != null) {
                             native.setDynamicKey(key)
+                            dynKey = key
                             dynamicReady = true
                             r.dynamicKeySet = true
                             r.dynamicKeyHex = key.joinToString(" ") { "%02x".format(it) }
@@ -72,9 +86,11 @@ object LogReplay {
                 }
                 f.isRx && f.uuid.equals(BafangProtocol.CHAR_CAN_RX.toString(), true) -> {
                     r.rxFrames++
-                    val bytes = if (dynamicReady && f.bytes.size % 16 == 0) {
-                        native.bafangDecry(f.bytes, f.bytes.size, BafangProtocol.KEY_DYNAMIC) ?: continue
-                    } else continue
+                    if (!dynamicReady || f.bytes.size % 16 != 0) continue
+                    // Oryginał wywołuje setDynamicKey przed KAŻDYM decrypt — powtarzamy to.
+                    // Dane to strumień ramek CAN dopełniony zerami (nie PKCS) → NoPadding.
+                    dynKey?.let { native.setDynamicKey(it) }
+                    val bytes = native.bafangDecryNoPadding(f.bytes, f.bytes.size, BafangProtocol.KEY_DYNAMIC) ?: continue
                     var i = 0
                     while (i + 5 <= bytes.size) {
                         val dlc = bytes[i + 4].toInt() and 0xFF
@@ -129,6 +145,8 @@ object LogReplay {
         return out
     }
 }
+
+private fun ByteArray.hex(): String = joinToString(" ") { "%02x".format(it) }
 
 private fun String.hexToBytes(): ByteArray {
     val clean = filter { !it.isWhitespace() }

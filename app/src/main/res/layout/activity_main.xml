@@ -85,36 +85,45 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingBottom="8dp">
+            android:paddingBottom="4dp">
             <Button
                 android:id="@+id/btnPasDown"
+                style="@style/BigButton"
                 android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:text="– poziom" />
+                android:layout_weight="1"
+                android:layout_marginEnd="4dp"
+                android:textSize="22sp"
+                android:text="– poziom" />
             <Button
                 android:id="@+id/btnPasUp"
+                style="@style/BigButton"
                 android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:text="+ poziom" />
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:textSize="22sp"
+                android:text="+ poziom" />
         </LinearLayout>
 
         <Button
             android:id="@+id/btnLight"
+            style="@style/BigButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Światła: WYŁ" />
 
         <Button
             android:id="@+id/btnScan"
+            style="@style/BigButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Szukaj roweru"
-            android:layout_marginTop="4dp" />
+            android:text="Szukaj roweru" />
 
         <Button
             android:id="@+id/btnTestLog"
+            style="@style/BigButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Test protokołu na zapisanym logu"
-            android:layout_marginTop="4dp" />
+            android:text="Test protokołu na zapisanym logu" />
 
         <TextView
             android:layout_width="wrap_content"

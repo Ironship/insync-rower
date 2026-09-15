@@ -71,24 +71,28 @@ object BafangProtocol {
     }
 
     /**
-     * Zbuduj 16-bajtowy klucz dynamiczny z odpowiedzi roweru na handshake.
-     * Odpowiedź (już odszyfrowana kluczem stałym) zaczyna się od bajtu 0x02
-     * i musi mieć co najmniej 11 bajtów. Przeplot z PlBleService (linie
+     * Zbuduj 16-bajtowy klucz dynamiczny z ziarna wysłanego w hello oraz
+     * odpowiedzi roweru na handshake. Przeplot z PlBleService (linie
      * 4560-4575):
      *
      *   for i in 0..3:
-     *     key[3i]   = dyncRand1[i]
+     *     key[3i]   = seed[i]        // 4 bajty wysłane w komendzie hello
      *     key[3i+1] = resp[1+i]
      *     key[3i+2] = resp[5+i]
      *   key[12..15] = 0x55, 0xAA, resp[9], resp[10]
      *
+     * UWAGA: ziarno (dyncRand1) jest losowane per sesja i wysyłane w hello —
+     * NIE jest stałą. Klucz musi używać dokładnie tych bajtów, które poszły
+     * w hello. Na żywo wysyłamy [DYNC_RAND1] i tu też je podajemy; przy
+     * odtwarzaniu cudzego logu trzeba podać ziarno przechwycone z jego hello.
+     *
      * @return 16-bajtowy klucz albo null, gdy odpowiedź nie pasuje.
      */
-    fun buildDynamicKey(resp: ByteArray): ByteArray? {
-        if (resp.size < 11 || resp[0].toInt() != 2) return null
+    fun buildDynamicKey(resp: ByteArray, seed: ByteArray = DYNC_RAND1): ByteArray? {
+        if (resp.size < 11 || resp[0].toInt() != 2 || seed.size < 4) return null
         val key = ByteArray(16)
         for (i in 0 until 4) {
-            key[i * 3] = DYNC_RAND1[i]
+            key[i * 3] = seed[i]
             key[i * 3 + 1] = resp[1 + i]
             key[i * 3 + 2] = resp[5 + i]
         }

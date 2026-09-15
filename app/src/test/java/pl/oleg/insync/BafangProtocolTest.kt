@@ -44,6 +44,33 @@ class BafangProtocolTest {
         assertArrayEquals(expected, key)
     }
 
+    @Test fun dynamicKey_uses_provided_seed() {
+        val resp = bytes(0x02, 0xA1, 0xA2, 0xA3, 0xA4, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6)
+        val seed = bytes(0x43, 0x6B, 0x6F, 0x0F)   // losowane per sesja, nie stałe
+        val key = BafangProtocol.buildDynamicKey(resp, seed)!!
+        val expected = bytes(
+            0x43, 0xA1, 0xB1,
+            0x6B, 0xA2, 0xB2,
+            0x6F, 0xA3, 0xB3,
+            0x0F, 0xA4, 0xB4,
+            0x55, 0xAA, 0xB5, 0xB6,
+        )
+        assertArrayEquals(expected, key)
+    }
+
+    @Test fun dynamicKey_matches_real_session() {
+        // Zweryfikowane na prawdziwym logu: hello seed 43 6b 6f 0f, odpowiedź
+        // 02 88 77 66 55 d7 c9 2e 7f c5 ec dają klucz, który poprawnie
+        // odszyfrowuje telemetrię (bateria 85%, napięcie ~40 V).
+        val seed = bytes(0x43, 0x6B, 0x6F, 0x0F)
+        val resp = bytes(0x02, 0x88, 0x77, 0x66, 0x55, 0xD7, 0xC9, 0x2E, 0x7F, 0xC5, 0xEC)
+        val key = BafangProtocol.buildDynamicKey(resp, seed)!!
+        assertArrayEquals(
+            bytes(0x43, 0x88, 0xD7, 0x6B, 0x77, 0xC9, 0x6F, 0x66, 0x2E, 0x0F, 0x55, 0x7F, 0x55, 0xAA, 0xC5, 0xEC),
+            key,
+        )
+    }
+
     @Test fun dynamicKey_rejects_bad_response() {
         assertNull(BafangProtocol.buildDynamicKey(bytes(0x09, 0x01, 0x02)))        // zły typ
         assertNull(BafangProtocol.buildDynamicKey(bytes(0x02, 0x01)))               // za krótkie
