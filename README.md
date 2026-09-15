@@ -4,6 +4,10 @@ Własna aplikacja Android do łączenia się po Bluetooth z rowerem **INSYNC
 InPocket 1.0 PRO**, w miejsce psującej się i pozbawionej wsparcia
 `com.gpstuner.hnf` (INSYNC Bike).
 
+<img src="docs/kokpit.png" alt="Kokpit" width="300" />
+
+Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/releases)**.
+
 ## Status
 
 | element | stan |

@@ -9,12 +9,15 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,11 +25,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 
 /**
- * Ekran główny: skanowanie, połączenie, kokpit na żywo i sterowanie.
- *
- * v1 świadomie prosta — jeden ekran. Kokpit pokazuje prędkość, baterię i
- * napięcie; sterowanie obejmuje poziom wspomagania i światła. Na dole biegnie
- * podgląd surowych ramek — służy do kalibracji parsera na prawdziwym rowerze.
+ * Kokpit: stan połączenia, prędkość, bateria/napięcie/moc, wspomaganie,
+ * światła. Diagnostyka (podgląd ramek, test protokołu na logu) jest zwinięta
+ * pod nagłówkiem na dole, żeby nie zasłaniać tego, co ważne podczas jazdy.
  */
 @SuppressLint("MissingPermission")
 class MainActivity : ComponentActivity(), BikeConnection.Listener {
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var adapter: BluetoothAdapter
     private var connection: BikeConnection? = null
+    private var connected = false
 
     private val found = LinkedHashMap<String, BluetoothDevice>()
     private var scanning = false
@@ -43,14 +45,19 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private var pasNum = 5
     private var headlight = false
 
-    private lateinit var tvStatus: TextView
+    private lateinit var tvStatusPill: TextView
     private lateinit var tvSpeed: TextView
     private lateinit var tvBattery: TextView
+    private lateinit var pbBattery: ProgressBar
     private lateinit var tvVoltage: TextView
-    private lateinit var tvPas: TextView
-    private lateinit var tvLog: TextView
-    private lateinit var btnScan: Button
+    private lateinit var tvPower: TextView
+    private lateinit var tvPasLevel: TextView
+    private lateinit var tvPasDots: TextView
     private lateinit var btnLight: Button
+    private lateinit var btnConnect: Button
+    private lateinit var tvDiagToggle: TextView
+    private lateinit var layoutDiag: View
+    private lateinit var tvLog: TextView
 
     private val logLines = ArrayDeque<String>()
 
@@ -65,52 +72,50 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        tvStatus = findViewById(R.id.tvStatus)
+        // Android 15+ rysuje aplikację pod belką statusu i nawigacji
+        // (edge-to-edge). Odsuwamy treść o wysokość pasków systemowych,
+        // inaczej zegar i ikony zasłaniają nagłówek.
+        val root = findViewById<View>(R.id.root)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            v.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
+
+        tvStatusPill = findViewById(R.id.tvStatusPill)
         tvSpeed = findViewById(R.id.tvSpeed)
         tvBattery = findViewById(R.id.tvBattery)
+        pbBattery = findViewById(R.id.pbBattery)
         tvVoltage = findViewById(R.id.tvVoltage)
-        tvPas = findViewById(R.id.tvPas)
-        tvLog = findViewById(R.id.tvLog)
-        btnScan = findViewById(R.id.btnScan)
+        tvPower = findViewById(R.id.tvPower)
+        tvPasLevel = findViewById(R.id.tvPasLevel)
+        tvPasDots = findViewById(R.id.tvPasDots)
         btnLight = findViewById(R.id.btnLight)
+        btnConnect = findViewById(R.id.btnConnect)
+        tvDiagToggle = findViewById(R.id.tvDiagToggle)
+        layoutDiag = findViewById(R.id.layoutDiag)
+        tvLog = findViewById(R.id.tvLog)
 
         val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         adapter = bm.adapter
 
-        btnScan.setOnClickListener { ensurePermissionsThenScan() }
-        findViewById<Button>(R.id.btnTestLog).setOnClickListener { testLogReplay() }
+        btnConnect.setOnClickListener {
+            if (connected) connection?.disconnect() else ensurePermissionsThenScan()
+        }
         findViewById<Button>(R.id.btnPasUp).setOnClickListener { changePas(+1) }
         findViewById<Button>(R.id.btnPasDown).setOnClickListener { changePas(-1) }
         btnLight.setOnClickListener { toggleLight() }
+        findViewById<Button>(R.id.btnTestLog).setOnClickListener { runReplay(showDialog = true) }
+        tvDiagToggle.setOnClickListener {
+            val open = layoutDiag.visibility != View.VISIBLE
+            layoutDiag.visibility = if (open) View.VISIBLE else View.GONE
+            tvDiagToggle.text = if (open) "Diagnostyka  ▾" else "Diagnostyka  ▸"
+        }
 
+        setPill(BikeConnection.State.DISCONNECTED)
         updatePasLabel()
         updateLightLabel()
         cryptoSelfTest()
-    }
-
-    /**
-     * Sprawdza, czy natywna biblioteka szyfrująca ładuje się i działa na tym
-     * telefonie POZA oryginalną aplikacją. Roundtrip zaszyfruj→odszyfruj
-     * kluczem stałym musi zwrócić wejście. Wynik ląduje w podglądzie — daje
-     * natychmiastową odpowiedź, zanim w ogóle dotkniemy roweru.
-     */
-    private fun cryptoSelfTest() {
-        try {
-            val n = com.pairlink.lib.NativeHelper.getInstance()
-            val plain = ByteArray(16) { (it * 17).toByte() }
-            val enc = n.bafangEncryNoPadding(plain, plain.size, BafangProtocol.KEY_FIXED)
-            if (enc == null || enc.size < 16) { report("krypto .so: brak wyniku szyfrowania"); return }
-            val dec = n.bafangDecryNoPadding(enc, enc.size, BafangProtocol.KEY_FIXED)
-            val ok = dec != null && dec.copyOf(16).contentEquals(plain)
-            report(if (ok) "krypto .so: OK — biblioteka dziala" else "krypto .so: BLAD roundtrip")
-        } catch (t: Throwable) {
-            report("krypto .so: NIE DZIALA — ${t.javaClass.simpleName}: ${t.message}")
-        }
-        // Jeśli wgrany jest log, od razu zweryfikuj cały protokół (bez dialogu).
-        if (java.io.File(getExternalFilesDir(null), "frames.csv").exists()) {
-            report("znaleziono frames.csv — auto-weryfikacja protokołu…")
-            runReplay(showDialog = false)
-        }
     }
 
     // --- uprawnienia --------------------------------------------------------
@@ -146,7 +151,8 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         if (scanning) return
         found.clear()
         scanning = true
-        setStatus("Szukam rowerów…")
+        setPillText("Szukam…", R.color.amber)
+        btnConnect.isEnabled = false
         adapter.bluetoothLeScanner?.startScan(scanCallback)
         main.postDelayed({ stopScanAndPick() }, 6000)
     }
@@ -154,8 +160,13 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private fun stopScanAndPick() {
         if (!scanning) return
         scanning = false
+        btnConnect.isEnabled = true
         adapter.bluetoothLeScanner?.stopScan(scanCallback)
-        if (found.isEmpty()) { setStatus("Nie znaleziono urządzeń"); return }
+        if (found.isEmpty()) {
+            setPillText("Nie znaleziono", R.color.red)
+            toast("Nie znaleziono urządzeń — włącz rower i spróbuj ponownie")
+            return
+        }
         val devices = found.values.toList()
         val names = devices.map { "${it.name}\n${it.address}" }
         AlertDialog.Builder(this)
@@ -163,6 +174,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             .setAdapter(ArrayAdapter(this, android.R.layout.simple_list_item_1, names)) { _, i ->
                 connectTo(devices[i])
             }
+            .setOnCancelListener { setPill(BikeConnection.State.DISCONNECTED) }
             .show()
     }
 
@@ -187,20 +199,49 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     }
 
     private fun updatePasLabel() {
-        val label = when (pasIndex) { 0 -> "WALK"; 1 -> "0 (off)"; else -> "${pasIndex - 1}" }
-        tvPas.text = "Wspomaganie: $label"
+        val levels = BafangProtocol.pasTable(pasNum).size - 2   // bez WALK i "off"
+        tvPasLevel.text = when (pasIndex) { 0 -> "WALK"; 1 -> "0"; else -> "${pasIndex - 1}" }
+        val filled = (pasIndex - 1).coerceIn(0, levels)
+        tvPasDots.text = buildString {
+            for (i in 1..levels) {
+                if (i > 1) append(' ')
+                append(if (i <= filled) '●' else '○')
+            }
+        }
+        tvPasDots.setTextColor(ContextCompat.getColor(this, if (filled > 0) R.color.accent else R.color.muted))
     }
 
     private fun updateLightLabel() {
-        btnLight.text = if (headlight) "Światła: WŁ" else "Światła: WYŁ"
+        if (headlight) {
+            btnLight.text = "Światła włączone"
+            btnLight.background = ContextCompat.getDrawable(this, R.drawable.btn_light_on)
+            btnLight.setTextColor(ContextCompat.getColor(this, R.color.ink))
+        } else {
+            btnLight.text = "Światła wyłączone"
+            btnLight.background = ContextCompat.getDrawable(this, R.drawable.btn_secondary)
+            btnLight.setTextColor(ContextCompat.getColor(this, R.color.text))
+        }
     }
 
-    /**
-     * Wczytuje wyeksportowany log (frames.csv) i odtwarza z niego całą sesję
-     * przez .so — weryfikacja handshake i parsera na prawdziwych danych, bez
-     * jazdy. Plik wgrywa się na telefon do katalogu prywatnego aplikacji.
-     */
-    private fun testLogReplay() = runReplay(showDialog = true)
+    // --- self-test i weryfikacja na logu -------------------------------------
+
+    private fun cryptoSelfTest() {
+        try {
+            val n = com.pairlink.lib.NativeHelper.getInstance()
+            val plain = ByteArray(16) { (it * 17).toByte() }
+            val enc = n.bafangEncryNoPadding(plain, plain.size, BafangProtocol.KEY_FIXED)
+            if (enc == null || enc.size < 16) { report("krypto .so: brak wyniku szyfrowania"); return }
+            val dec = n.bafangDecryNoPadding(enc, enc.size, BafangProtocol.KEY_FIXED)
+            val ok = dec != null && dec.copyOf(16).contentEquals(plain)
+            report(if (ok) "krypto .so: OK — biblioteka dziala" else "krypto .so: BLAD roundtrip")
+        } catch (t: Throwable) {
+            report("krypto .so: NIE DZIALA — ${t.javaClass.simpleName}: ${t.message}")
+        }
+        if (java.io.File(getExternalFilesDir(null), "frames.csv").exists()) {
+            report("znaleziono frames.csv — auto-weryfikacja protokołu…")
+            runReplay(showDialog = false)
+        }
+    }
 
     private fun runReplay(showDialog: Boolean) {
         val f = java.io.File(getExternalFilesDir(null), "frames.csv")
@@ -209,13 +250,11 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             if (showDialog) toast("Wgraj frames.csv do:\n${f.parent}")
             return
         }
-        setStatus("Odtwarzam log…")
         Thread {
             try {
                 val frames = LogReplay.parseCsv(f.readText())
                 val rep = LogReplay.run(frames)
                 main.post {
-                    setStatus("Test logu zakończony")
                     rep.summary().lines().forEach { report(it) }
                     if (showDialog) {
                         AlertDialog.Builder(this)
@@ -235,14 +274,17 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     override fun onState(state: BikeConnection.State, detail: String?) {
         main.post {
-            val text = when (state) {
-                BikeConnection.State.CONNECTING -> "Łączę… ${detail ?: ""}"
-                BikeConnection.State.DISCOVERING -> "Odkrywam usługi…"
-                BikeConnection.State.HANDSHAKE -> "Uzgadniam szyfrowanie…"
-                BikeConnection.State.READY -> "Połączono ✓"
-                BikeConnection.State.DISCONNECTED -> "Rozłączono ${detail ?: ""}"
+            connected = state == BikeConnection.State.READY
+            btnConnect.text = if (connected) "Rozłącz" else "Szukaj roweru"
+            btnConnect.background = ContextCompat.getDrawable(
+                this, if (connected) R.drawable.btn_secondary else R.drawable.btn_primary
+            )
+            setPill(state)
+            if (state == BikeConnection.State.DISCONNECTED) {
+                tvSpeed.text = "0.0"
+                tvPower.text = "—"
+                if (detail != null) log("rozłączono: $detail")
             }
-            setStatus(text)
         }
     }
 
@@ -250,9 +292,20 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         main.post {
             if (t.hasLive) {
                 tvSpeed.text = "%.1f".format(t.speedKmh)
-                tvVoltage.text = "%.1f V".format(t.voltageV)
+                tvVoltage.text = "%.1f".format(t.voltageV)
+                tvPower.text = "%.0f".format(t.voltageV * t.currentA)
             }
-            if (t.hasBattery) tvBattery.text = "${t.batteryPercent} %"
+            if (t.hasBattery) {
+                tvBattery.text = "${t.batteryPercent} %"
+                pbBattery.progress = t.batteryPercent.coerceIn(0, 100)
+                val c = when {
+                    t.batteryPercent <= 15 -> R.color.red
+                    t.batteryPercent <= 35 -> R.color.amber
+                    else -> R.color.green
+                }
+                tvBattery.setTextColor(ContextCompat.getColor(this, c))
+                pbBattery.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, c))
+            }
         }
     }
 
@@ -267,7 +320,21 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     // --- pomocnicze UI ------------------------------------------------------
 
-    private fun setStatus(s: String) { tvStatus.text = s }
+    private fun setPill(state: BikeConnection.State) {
+        when (state) {
+            BikeConnection.State.CONNECTING -> setPillText("Łączę…", R.color.amber)
+            BikeConnection.State.DISCOVERING -> setPillText("Odkrywam usługi…", R.color.amber)
+            BikeConnection.State.HANDSHAKE -> setPillText("Uzgadniam szyfrowanie…", R.color.amber)
+            BikeConnection.State.READY -> setPillText("Połączono", R.color.green)
+            BikeConnection.State.DISCONNECTED -> setPillText("Rozłączono", R.color.muted)
+        }
+    }
+
+    private fun setPillText(text: String, colorRes: Int) {
+        val c = ContextCompat.getColor(this, colorRes)
+        tvStatusPill.text = "●  $text"
+        tvStatusPill.setTextColor(c)
+    }
 
     private fun log(line: String) {
         logLines.addLast(line)
