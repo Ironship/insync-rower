@@ -268,3 +268,15 @@ Pełna mapa nazw wszystkich pól (ponad 100) jest w oryginale w tablicy
    pozostałą energię `bmsRemainMah × 3,6 V × ogniw_w_szeregu`. Pozostała
    pojemność z BMS bazuje na pojemności wyuczonej, więc szacunek naturalnie
    uwzględnia starzenie ogniw. Pokazywany po przejechaniu ≥ 0,3 km.
+
+## Ustalenia z pierwszej sesji na żywo (v1.5/v1.6)
+
+- Połączenie + handshake + telemetria **działają na żywo** (bateria 85%,
+  40,4 V, SOH 100%, 19 °C, 10,5 Ah). Parowanie/PIN nie są potrzebne do
+  połączenia (w logu oryginału 0 pakietów SMP).
+- **Zasięg `0xFFFF` = brak szacunku** — kontroler wysyła to na postoju tuż po
+  włączeniu (w apce pokazywało się „655 km"). Traktować jako „—".
+- Kolejka GATT: operacja nie może kolejkować kolejnej „wewnątrz siebie" bez
+  własnego zakończenia — inaczej handshake zawisa na hello (błąd v1.3).
+- Rower sam inicjuje wymianę MTU (247); apka i tak prosi o 247 przed
+  odkryciem usług, z awaryjnym przejściem po 2,5 s.
