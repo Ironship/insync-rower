@@ -218,3 +218,53 @@ odtwarzając 8-minutowy log jazdy (10 360 ramek RX):
 ```
 node=0x02, [1]=0x98, [2]=cmd=0x32, [3]=sub, [4]=DLC, [5..]=dane.
 Napięcie: `d4|d5<<8` × 0.01 → `0x0fc1` = 40,33 V.
+
+---
+
+# Pola telemetrii i BMS — zweryfikowane na logu (v1.3)
+
+Ramka: `[node, b1, cmd, sub, DLC, d0..d7]`; grupa = `cmd<<8 | sub`. Węzeł
+`0x02` = kontroler, `0x04` = bateria (BMS), `0x13` = aplikacja (echo komend).
+Offsety przepisane z `PlBleService.update_value` (numArr[5] = d0).
+
+| grupa | pole | bajty | skalowanie | przykład z logu |
+|---|---|---|---|---|
+| `0x3200` | bateria % | d0 | — | `55` → 85% |
+| | przebieg | d1,d2 | ×0,01 km | |
+| | kadencja | d3 | obr/min | |
+| | moment | d4,d5 | mV | |
+| | **zasięg (kontroler)** | d6,d7 | ×0,01 km | `a8 16` → 58 km (45/58/83 zależnie od PAS) |
+| `0x3201` | prędkość | d0,d1 | ×0,01 km/h | |
+| | prąd | d2,d3 | ×0,01 A | |
+| | napięcie | d4,d5 | ×0,01 V | `c1 0f` → 40,33 V |
+| | temp. kontrolera / silnika | d6 / d7 | °C | |
+| `0x3203` | limit prędkości | d0,d1 | ×0,01 km/h | `c4 09` → 25 km/h |
+| | średnica koła | d2,d3 | cal (bity) | 20" |
+| | obwód koła | d4,d5 | mm | `35 06` → 1589 mm |
+| `0x3206` | poziom PAS (surowy) | d0 | tablica PAS_NUM | |
+| `0x320c` | liczba poziomów PAS | d0 | | `05` |
+| `0x3400` | pojemność pełna (wyuczona) | d0,d1 | mAh | `e3 28` → 10 467 |
+| | pojemność pozostała | d2,d3 | mAh | `f5 22` → 8 949 |
+| | % względny / % bezwzgl. | d4 / d5 | % | 85 / 85 |
+| | **SOH (zdrowie)** | d6 | % | `64` → 100% |
+| `0x3401` | prąd BMS | d0,d1 | int16 ×0,01 A | `fb ff` → −0,05 A |
+| | napięcie BMS | d2,d3 | ×0,01 V | `dd 0f` → 40,61 V |
+| | temperatura BMS | d4 | −40 °C | `3a` → 18 °C |
+| `0x6400` | ogniw w szeregu / równolegle | d0 / d1 | | 10 / 5 (10S5P) |
+| | pojemność projektowa | d2,d3 | mAh | `10 27` → 10 000 |
+| `0x6401` | licznik cykli | d0,d1 | | 18 |
+| `0x6402…` | napięcia ogniw 1–4, 5–8, … | pary | mV | `de 0f` → 4,062 V |
+| `0x0000…03` | model/serial kontrolera | ASCII | | `CR S10R.250.FC 3.0`, `***REDACTED***` |
+
+Pełna mapa nazw wszystkich pól (ponad 100) jest w oryginale w tablicy
+`PlBleService.can_info` (linia 578) — każdy wpis to `(id, "0xGGSSII nazwa")`.
+
+## Zasięg — dwa źródła
+
+1. **Kontroler** (`0x3200` d6d7) — prosty szacunek skokowy wg poziomu
+   wspomagania; to liczba, którą pokazywała oryginalna apka.
+2. **Wg jazdy** (`RangeEstimator`) — realne zużycie Wh/km (moc = U·I
+   całkowana po czasie, dystans z prędkości; EWMA co 100 m) dzieli
+   pozostałą energię `bmsRemainMah × 3,6 V × ogniw_w_szeregu`. Pozostała
+   pojemność z BMS bazuje na pojemności wyuczonej, więc szacunek naturalnie
+   uwzględnia starzenie ogniw. Pokazywany po przejechaniu ≥ 0,3 km.
