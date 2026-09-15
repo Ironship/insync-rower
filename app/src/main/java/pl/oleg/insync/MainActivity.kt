@@ -99,12 +99,17 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             val n = com.pairlink.lib.NativeHelper.getInstance()
             val plain = ByteArray(16) { (it * 17).toByte() }
             val enc = n.bafangEncryNoPadding(plain, plain.size, BafangProtocol.KEY_FIXED)
-            if (enc == null || enc.size < 16) { log("krypto .so: brak wyniku szyfrowania"); return }
+            if (enc == null || enc.size < 16) { report("krypto .so: brak wyniku szyfrowania"); return }
             val dec = n.bafangDecryNoPadding(enc, enc.size, BafangProtocol.KEY_FIXED)
             val ok = dec != null && dec.copyOf(16).contentEquals(plain)
-            log(if (ok) "krypto .so: OK — biblioteka działa" else "krypto .so: BŁĄD roundtrip")
+            report(if (ok) "krypto .so: OK — biblioteka dziala" else "krypto .so: BLAD roundtrip")
         } catch (t: Throwable) {
-            log("krypto .so: NIE DZIAŁA — ${t.javaClass.simpleName}: ${t.message}")
+            report("krypto .so: NIE DZIALA — ${t.javaClass.simpleName}: ${t.message}")
+        }
+        // Jeśli wgrany jest log, od razu zweryfikuj cały protokół (bez dialogu).
+        if (java.io.File(getExternalFilesDir(null), "frames.csv").exists()) {
+            report("znaleziono frames.csv — auto-weryfikacja protokołu…")
+            runReplay(showDialog = false)
         }
     }
 
@@ -195,29 +200,33 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
      * przez .so — weryfikacja handshake i parsera na prawdziwych danych, bez
      * jazdy. Plik wgrywa się na telefon do katalogu prywatnego aplikacji.
      */
-    private fun testLogReplay() {
+    private fun testLogReplay() = runReplay(showDialog = true)
+
+    private fun runReplay(showDialog: Boolean) {
         val f = java.io.File(getExternalFilesDir(null), "frames.csv")
         if (!f.exists()) {
-            log("brak pliku: ${f.absolutePath}")
-            toast("Wgraj frames.csv do:\n${f.parent}")
+            report("brak pliku: ${f.absolutePath}")
+            if (showDialog) toast("Wgraj frames.csv do:\n${f.parent}")
             return
         }
         setStatus("Odtwarzam log…")
         Thread {
             try {
                 val frames = LogReplay.parseCsv(f.readText())
-                val report = LogReplay.run(frames)
+                val rep = LogReplay.run(frames)
                 main.post {
                     setStatus("Test logu zakończony")
-                    AlertDialog.Builder(this)
-                        .setTitle("Test protokołu na logu (${frames.size} ramek)")
-                        .setMessage(report.summary())
-                        .setPositiveButton("OK", null)
-                        .show()
-                    report.summary().lines().forEach { log(it) }
+                    rep.summary().lines().forEach { report(it) }
+                    if (showDialog) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Test protokołu na logu (${frames.size} ramek)")
+                            .setMessage(rep.summary())
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
                 }
             } catch (t: Throwable) {
-                main.post { log("replay błąd: ${t.javaClass.simpleName}: ${t.message}") }
+                main.post { report("replay błąd: ${t.javaClass.simpleName}: ${t.message}") }
             }
         }.start()
     }
@@ -264,6 +273,12 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         logLines.addLast(line)
         while (logLines.size > 200) logLines.removeFirst()
         tvLog.text = logLines.joinToString("\n")
+    }
+
+    /** Do UI i do logcat (tag INSYNC) — pozwala zweryfikować zdalnie przez adb. */
+    private fun report(line: String) {
+        android.util.Log.i("INSYNC", line)
+        log(line)
     }
 
     private fun toast(s: String) =

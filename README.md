@@ -64,6 +64,29 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Aplikacja poprosi o uprawnienia Bluetooth. „Szukaj roweru" → wybierz rower z
 listy → połączenie i handshake dzieją się same.
 
+Można też jednym poleceniem poczekać na telefon, zainstalować, wgrać log
+testowy i zebrać wynik weryfikacji:
+
+```bash
+bash tools/deploy.sh
+```
+
+## Weryfikacja protokołu bez jazdy
+
+Apka potrafi odtworzyć całą sesję z zapisanego logu — przez tę samą
+bibliotekę `.so`, którą użyłaby na żywo. To sprawdza handshake, klucz
+dynamiczny i parser telemetrii na prawdziwych danych, bez wsiadania na rower.
+
+1. Wyeksportuj ramki z logu:
+   `python tools/snoop_decode.py capture/btsnoop_hci.log --csv capture/frames.csv`
+2. Wgraj na telefon:
+   `adb push capture/frames.csv /sdcard/Android/data/pl.oleg.insync/files/frames.csv`
+3. W apce: „Test protokołu na zapisanym logu" (albo uruchom apkę — zrobi to
+   automatycznie, jeśli plik jest). Wynik: czy `.so` działa, czy zbudowano
+   klucz dynamiczny, ile ramek CAN rozpoznano, zakresy prędkości/baterii.
+
+Wynik trafia też do logcat pod tagiem `INSYNC` (`adb logcat -s INSYNC:I`).
+
 ## Struktura
 
 ```
