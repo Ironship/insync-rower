@@ -69,6 +69,11 @@ class BikeConnection(
 
     fun disconnect() {
         runOnGatt { it.disconnect() }
+        // Gdy rower jest poza zasięgiem, callback rozłączenia może nie przyjść —
+        // po chwili zamknij GATT na siłę, żeby nie zostawić wiszącego klienta.
+        main.postDelayed({
+            gatt?.let { it.close(); gatt = null; listener.onState(State.DISCONNECTED, "zamknięto") }
+        }, 2000)
     }
 
     // --- komendy wysokiego poziomu -----------------------------------------

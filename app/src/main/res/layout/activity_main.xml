@@ -345,11 +345,18 @@
             android:visibility="gone">
 
             <Button
-                android:id="@+id/btnTestLog"
+                android:id="@+id/btnBattery"
                 style="@style/Btn.Secondary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="0dp"
+                android:text="Zezwól na pracę w tle (bateria)" />
+
+            <Button
+                android:id="@+id/btnTestLog"
+                style="@style/Btn.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:text="Test protokołu na zapisanym logu" />
 
             <TextView

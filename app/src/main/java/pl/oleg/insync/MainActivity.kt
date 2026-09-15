@@ -7,13 +7,20 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -25,16 +32,18 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 
 /**
- * Kokpit: stan połączenia, prędkość, bateria/napięcie/moc, wspomaganie,
- * światła. Diagnostyka (podgląd ramek, test protokołu na logu) jest zwinięta
- * pod nagłówkiem na dole, żeby nie zasłaniać tego, co ważne podczas jazdy.
+ * Kokpit: stan połączenia, prędkość, bateria/napięcie/moc, zasięg,
+ * wspomaganie, światła. Połączeniem zarządza [BikeService] (usługa
+ * pierwszoplanowa), więc sesja przeżywa zablokowanie ekranu — ten ekran
+ * tylko podpina się do usługi i pokazuje jej stan.
  */
 @SuppressLint("MissingPermission")
 class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var adapter: BluetoothAdapter
-    private var connection: BikeConnection? = null
+    private var service: BikeService? = null
+    private var bound = false
     private var connected = false
 
     private class Seen(val device: BluetoothDevice, var name: String, var rssi: Int, var bike: Boolean)
@@ -56,12 +65,12 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     private lateinit var tvRangeAdaptive: TextView
     private lateinit var tvBatteryInfo: TextView
     private lateinit var tvTrip: TextView
-    private val range = RangeEstimator()
     private lateinit var tvCadence: TextView
     private lateinit var tvPasLevel: TextView
     private lateinit var tvPasDots: TextView
     private lateinit var btnLight: Button
     private lateinit var btnConnect: Button
+    private lateinit var btnBattery: Button
     private lateinit var tvDiagToggle: TextView
     private lateinit var layoutDiag: View
     private lateinit var tvLog: TextView
@@ -75,13 +84,36 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         else toast("Bez uprawnień Bluetooth nie połączę się z rowerem")
     }
 
+    // Powiadomienie usługi pierwszoplanowej — bez zgody usługa i tak działa,
+    // ale użytkownik nie widzi stanu w pasku. Prosimy raz, nie blokujemy.
+    private val notifLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    private val serviceConn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val svc = (binder as BikeService.LocalBinder).service
+            service = svc
+            bound = true
+            svc.ui = this@MainActivity
+            // Odśwież kokpit stanem, który usługa trzymała, gdy ekran był schowany.
+            onState(svc.state, null)
+            svc.telemetry?.let { onTelemetry(it) }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            service?.ui = null
+            service = null
+            bound = false
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         // Android 15+ rysuje aplikację pod belką statusu i nawigacji
-        // (edge-to-edge). Odsuwamy treść o wysokość pasków systemowych,
-        // inaczej zegar i ikony zasłaniają nagłówek.
+        // (edge-to-edge). Odsuwamy treść o wysokość pasków systemowych.
         val root = findViewById<View>(R.id.root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
@@ -104,6 +136,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         tvPasDots = findViewById(R.id.tvPasDots)
         btnLight = findViewById(R.id.btnLight)
         btnConnect = findViewById(R.id.btnConnect)
+        btnBattery = findViewById(R.id.btnBattery)
         tvDiagToggle = findViewById(R.id.tvDiagToggle)
         layoutDiag = findViewById(R.id.layoutDiag)
         tvLog = findViewById(R.id.tvLog)
@@ -112,12 +145,13 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         adapter = bm.adapter
 
         btnConnect.setOnClickListener {
-            if (connected) connection?.disconnect() else ensurePermissionsThenScan()
+            if (connected) disconnectSession() else ensurePermissionsThenScan()
         }
         findViewById<Button>(R.id.btnPasUp).setOnClickListener { changePas(+1) }
         findViewById<Button>(R.id.btnPasDown).setOnClickListener { changePas(-1) }
         btnLight.setOnClickListener { toggleLight() }
         findViewById<Button>(R.id.btnTestLog).setOnClickListener { runReplay(showDialog = true) }
+        btnBattery.setOnClickListener { requestIgnoreBatteryOptimizations() }
         tvDiagToggle.setOnClickListener {
             val open = layoutDiag.visibility != View.VISIBLE
             layoutDiag.visibility = if (open) View.VISIBLE else View.GONE
@@ -127,7 +161,22 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         setPill(BikeConnection.State.DISCONNECTED)
         updatePasLabel()
         updateLightLabel()
+        updateBatteryButton()
         cryptoSelfTest()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        bindService(Intent(this, BikeService::class.java), serviceConn, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (bound) {
+            service?.ui = null
+            unbindService(serviceConn)
+            bound = false
+        }
     }
 
     // --- uprawnienia --------------------------------------------------------
@@ -144,6 +193,44 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) startScan() else permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun updateBatteryButton() {
+        btnBattery.visibility = if (isIgnoringBatteryOptimizations()) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * Prosi system o wyłączenie optymalizacji baterii dla apki. Usługa
+     * pierwszoplanowa działa i bez tego, ale na niektórych telefonach
+     * agresywne oszczędzanie potrafi spowolnić BLE w tle.
+     */
+    private fun requestIgnoreBatteryOptimizations() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        } catch (t: Throwable) {
+            toast("Nie udało się otworzyć ustawień baterii")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateBatteryButton()
     }
 
     // --- skanowanie ---------------------------------------------------------
@@ -206,9 +293,18 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             .show()
     }
 
+    /** Zleca połączenie usłudze pierwszoplanowej — to ona jest jego właścicielem. */
     private fun connectTo(device: BluetoothDevice) {
-        connection?.disconnect()
-        connection = BikeConnection(this, this).also { it.connect(device) }
+        ensureNotificationPermission()
+        val i = Intent(this, BikeService::class.java)
+            .setAction(BikeService.ACTION_CONNECT)
+            .putExtra(BikeService.EXTRA_ADDRESS, device.address)
+        ContextCompat.startForegroundService(this, i)
+        setPill(BikeConnection.State.CONNECTING)
+    }
+
+    private fun disconnectSession() {
+        startService(Intent(this, BikeService::class.java).setAction(BikeService.ACTION_DISCONNECT))
     }
 
     // --- sterowanie ---------------------------------------------------------
@@ -217,13 +313,13 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         val max = BafangProtocol.pasTable(pasNum).size - 1
         pasIndex = (pasIndex + delta).coerceIn(0, max)
         updatePasLabel()
-        connection?.setPasAndLight(pasIndex, headlight, pasNum)
+        service?.setPasAndLight(pasIndex, headlight, pasNum)
     }
 
     private fun toggleLight() {
         headlight = !headlight
         updateLightLabel()
-        connection?.setPasAndLight(pasIndex, headlight, pasNum)
+        service?.setPasAndLight(pasIndex, headlight, pasNum)
     }
 
     private fun updatePasLabel() {
@@ -298,11 +394,10 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         }.start()
     }
 
-    // --- callbacki połączenia ----------------------------------------------
+    // --- callbacki połączenia (przekazywane przez usługę) ---------------------
 
     override fun onState(state: BikeConnection.State, detail: String?) {
         main.post {
-            android.util.Log.i("INSYNC", "stan: $state ${detail ?: ""}")
             connected = state == BikeConnection.State.READY
             btnConnect.text = if (connected) "Rozłącz" else "Szukaj roweru"
             btnConnect.background = ContextCompat.getDrawable(
@@ -312,7 +407,6 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
             if (state == BikeConnection.State.DISCONNECTED) {
                 tvSpeed.text = "0.0"
                 tvPower.text = "—"
-                range.reset()
                 if (detail != null) log("rozłączono: $detail")
             }
         }
@@ -320,12 +414,12 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     override fun onTelemetry(t: Telemetry) {
         main.post {
+            val range = service?.range
             if (t.hasLive) {
                 val powerW = t.voltageV * t.currentA
                 tvSpeed.text = "%.1f".format(t.speedKmh)
                 tvVoltage.text = "%.1f".format(t.voltageV)
                 tvPower.text = "%.0f".format(powerW)
-                range.feed(t.speedKmh, powerW, System.currentTimeMillis())
             }
             if (t.hasBattery) {
                 tvBattery.text = "${t.batteryPercent} %"
@@ -342,13 +436,14 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
                 pbBattery.progressTintList = ColorStateList.valueOf(ContextCompat.getColor(this, c))
             }
             if (t.hasBms) {
-                // Zasięg z własnego pomiaru zużycia; zanim uzbiera się dystans,
-                // pokazujemy postęp, żeby było wiadomo, że liczy.
-                val c = range.whPerKm
-                val est = range.estimateKm(t.remainWh)
+                // Zasięg z własnego pomiaru zużycia (estymator żyje w usłudze,
+                // więc liczy dalej, gdy ekran jest zablokowany).
+                val c = range?.whPerKm
+                val est = range?.estimateKm(t.remainWh)
+                val dist = range?.distanceKm ?: 0.0
                 tvRangeAdaptive.text = when {
                     est != null && c != null -> "wg jazdy: ~%.0f km · %.1f Wh/km".format(est, c)
-                    range.distanceKm > 0.0 -> "wg jazdy: po 300 m (%.0f m)".format(range.distanceKm * 1000)
+                    dist > 0.0 -> "wg jazdy: po 300 m (%.0f m)".format(dist * 1000)
                     else -> "wg jazdy: po 300 m · %.0f Wh".format(t.remainWh)
                 }
                 val sohColor = when {
@@ -373,8 +468,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     }
 
     override fun onLog(message: String) {
-        // Także do logcat — pozwala zdiagnozować sesję na żywo przez adb.
-        main.post { report(message) }
+        main.post { log(message) }
     }
 
     // --- pomocnicze UI ------------------------------------------------------
@@ -413,6 +507,6 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
     override fun onDestroy() {
         super.onDestroy()
         if (scanning) adapter.bluetoothLeScanner?.stopScan(scanCallback)
-        connection?.disconnect()
+        // Połączenia NIE zamykamy — należy do usługi i ma przeżyć zamknięcie ekranu.
     }
 }
