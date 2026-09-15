@@ -102,4 +102,22 @@ class BafangProtocolTest {
     @Test fun parse_rejects_short_frame() {
         assertFalse(BafangProtocol.parseFrame(Telemetry(), bytes(0x00, 0x01, 0x02)))
     }
+
+    @Test fun replay_csv_parser_reads_columns() {
+        val csv = "index,timestamp,conn,direction,opcode,handle,uuid,len,hex\n" +
+            "1,t,0x41,RX,NOTIFY,0x0012,49d5571d-76b1-11e9-8f9e-2a86e4085a59,4,a5 5a 01 02\n" +
+            "2,t,0x41,TX,WRITE_CMD,0x0010,49d5571c-76b1-11e9-8f9e-2a86e4085a59,2,0807\n"
+        val frames = LogReplay.parseCsv(csv)
+        assertEquals(2, frames.size)
+        assertTrue(frames[0].isRx)
+        assertEquals("49d5571d-76b1-11e9-8f9e-2a86e4085a59", frames[0].uuid)
+        assertArrayEquals(bytes(0xA5, 0x5A, 0x01, 0x02), frames[0].bytes)
+        assertFalse(frames[1].isRx)
+        assertArrayEquals(bytes(0x08, 0x07), frames[1].bytes)
+    }
+
+    @Test fun replay_csv_tolerates_blank_and_headerless() {
+        assertTrue(LogReplay.parseCsv("").isEmpty())
+        assertTrue(LogReplay.parseCsv("no,useful,columns\n1,2,3").isEmpty())
+    }
 }

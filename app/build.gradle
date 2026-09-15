@@ -6,7 +6,10 @@ plugins {
 // Podpis release brany z pliku keystore, jeśli istnieje (poza repozytorium).
 // Bez niego budujemy tylko debug — w zupełności wystarcza do testów.
 def keystoreFile = rootProject.file('release.keystore')
-def hasRelease = keystoreFile.exists()
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) keystoreProps.load(new FileInputStream(keystorePropsFile))
+def hasRelease = keystoreFile.exists() && keystorePropsFile.exists()
 
 android {
     namespace 'pl.oleg.insync'
@@ -26,9 +29,9 @@ android {
         signingConfigs {
             release {
                 storeFile keystoreFile
-                storePassword System.getenv('KS_PASS') ?: project.findProperty('ksPass')
-                keyAlias System.getenv('KS_ALIAS') ?: project.findProperty('ksAlias') ?: 'insync'
-                keyPassword System.getenv('KEY_PASS') ?: project.findProperty('keyPass') ?: (System.getenv('KS_PASS') ?: project.findProperty('ksPass'))
+                storePassword keystoreProps['ksPass']
+                keyAlias keystoreProps['ksAlias'] ?: 'insync'
+                keyPassword keystoreProps['keyPass'] ?: keystoreProps['ksPass']
             }
         }
     }

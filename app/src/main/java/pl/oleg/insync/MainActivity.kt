@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
         adapter = bm.adapter
 
         btnScan.setOnClickListener { ensurePermissionsThenScan() }
+        findViewById<Button>(R.id.btnTestLog).setOnClickListener { testLogReplay() }
         findViewById<Button>(R.id.btnPasUp).setOnClickListener { changePas(+1) }
         findViewById<Button>(R.id.btnPasDown).setOnClickListener { changePas(-1) }
         btnLight.setOnClickListener { toggleLight() }
@@ -187,6 +188,38 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener {
 
     private fun updateLightLabel() {
         btnLight.text = if (headlight) "Światła: WŁ" else "Światła: WYŁ"
+    }
+
+    /**
+     * Wczytuje wyeksportowany log (frames.csv) i odtwarza z niego całą sesję
+     * przez .so — weryfikacja handshake i parsera na prawdziwych danych, bez
+     * jazdy. Plik wgrywa się na telefon do katalogu prywatnego aplikacji.
+     */
+    private fun testLogReplay() {
+        val f = java.io.File(getExternalFilesDir(null), "frames.csv")
+        if (!f.exists()) {
+            log("brak pliku: ${f.absolutePath}")
+            toast("Wgraj frames.csv do:\n${f.parent}")
+            return
+        }
+        setStatus("Odtwarzam log…")
+        Thread {
+            try {
+                val frames = LogReplay.parseCsv(f.readText())
+                val report = LogReplay.run(frames)
+                main.post {
+                    setStatus("Test logu zakończony")
+                    AlertDialog.Builder(this)
+                        .setTitle("Test protokołu na logu (${frames.size} ramek)")
+                        .setMessage(report.summary())
+                        .setPositiveButton("OK", null)
+                        .show()
+                    report.summary().lines().forEach { log(it) }
+                }
+            } catch (t: Throwable) {
+                main.post { log("replay błąd: ${t.javaClass.simpleName}: ${t.message}") }
+            }
+        }.start()
     }
 
     // --- callbacki połączenia ----------------------------------------------
