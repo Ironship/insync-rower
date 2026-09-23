@@ -18,6 +18,7 @@ class UiState {
     var status by mutableStateOf("Rozłączono")
     var statusKind by mutableStateOf(StatusKind.Idle)
     var connected by mutableStateOf(false)
+    var sessionActive by mutableStateOf(false)   // wybrano rower — trzymaj kokpit, nie wracaj do listy
     var scanning by mutableStateOf(false)
 
     var hasLive by mutableStateOf(false)

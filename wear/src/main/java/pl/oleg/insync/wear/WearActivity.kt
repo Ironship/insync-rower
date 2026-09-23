@@ -93,7 +93,10 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         setContent {
             MaterialTheme {
                 AppScaffold {
-                    if (state.connected) Cockpit(
+                    // Po wybraniu roweru zostajemy na kokpicie — nawet gdy łącze
+                    // chwilowo padnie i usługa je wznawia. Do listy wracamy tylko
+                    // przyciskiem „Rozłącz".
+                    if (state.sessionActive) Cockpit(
                         s = state,
                         onLevel = { d -> changeLevel(d) },
                         onLight = { light(!state.headlight) },
@@ -152,6 +155,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
 
     private fun connectTo(address: String) {
         if (state.scanning) { state.scanning = false; adapter.bluetoothLeScanner?.stopScan(scanCallback) }
+        state.sessionActive = true
         val i = Intent(this, BikeService::class.java)
             .setAction(BikeService.ACTION_CONNECT)
             .putExtra(BikeService.EXTRA_ADDRESS, address)
@@ -160,6 +164,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     }
 
     private fun disconnect() {
+        state.sessionActive = false
         startService(Intent(this, BikeService::class.java).setAction(BikeService.ACTION_DISCONNECT))
     }
 
@@ -179,11 +184,17 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     // --- zdarzenia z usługi -------------------------------------------------
 
     override fun onState(s: BikeConnection.State, detail: String?) {
+        android.util.Log.i("INSYNC", "stan: $s ${detail ?: ""}")
         main.post {
             state.connected = s == BikeConnection.State.READY
             when (s) {
                 BikeConnection.State.READY -> { state.status = "Połączono"; state.statusKind = StatusKind.Ok }
-                BikeConnection.State.DISCONNECTED -> { state.status = "Rozłączono"; state.statusKind = StatusKind.Idle; state.hasLive = false; state.speedKmh = 0.0 }
+                BikeConnection.State.DISCONNECTED -> {
+                    state.hasLive = false; state.speedKmh = 0.0
+                    // W trwającej sesji rozłączenie jest przejściowe — usługa wznawia.
+                    if (state.sessionActive) { state.status = "Wznawiam…"; state.statusKind = StatusKind.Busy }
+                    else { state.status = "Rozłączono"; state.statusKind = StatusKind.Idle }
+                }
                 else -> { state.status = "Łączę…"; state.statusKind = StatusKind.Busy }
             }
         }
@@ -251,6 +262,14 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            // Stan sesji: „Połączono" znika, gdy łącze padnie — wtedy „Wznawiam…".
+            Text(
+                s.status,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (s.connected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(2.dp))
             Text(
                 "%.1f".format(s.speedKmh),
                 style = MaterialTheme.typography.displayLarge.copy(fontSize = 54.sp, fontWeight = FontWeight.Medium),
