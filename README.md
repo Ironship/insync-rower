@@ -96,6 +96,12 @@ robi self-test tej biblioteki i wypisuje wynik w podglądzie.
 
 ## Zegarek (Pixel Watch 3, Wear OS)
 
+> **Stan: nie działa jeszcze na Pixel Watch 3.** Zegarek pracuje w trybie
+> 32‑bitowym (`armeabi-v7a`), a biblioteka szyfrująca z oryginalnej apki jest
+> tylko 64‑bitowa — instalacja kończy się `INSTALL_FAILED_NO_MATCHING_ABIS`.
+> Możliwe drogi: telefon jako pomost (zegarek = wyświetlacz i pilot, połączenie
+> z rowerem trzyma telefon) albo własna implementacja szyfrowania w Kotlinie.
+
 Osobna apka `wear` — ten sam rdzeń (protokół, szyfrowanie, usługa w tle), własny
 ekran w Wear Compose. **Samodzielna:** zegarek łączy się z rowerem bez telefonu
 (rower przyjmuje jednego klienta naraz — albo zegarek, albo telefon).
