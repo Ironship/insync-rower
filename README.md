@@ -84,23 +84,25 @@ pedałowania ani ukraść roweru, ale da się przełączyć poziom wspomagania l
 światła. Oryginalna apka ma blokadę z PIN‑em (`APPController_SetPIN`);
 ta aplikacja jej nie używa.
 
-### Biblioteka natywna
+### Szyfrowanie
 
-Szyfrowanie realizuje `app/src/main/jniLibs/arm64-v8a/libnative-lib.so` (17 KB)
-— **oryginalna** biblioteka z aplikacji INSYNC, użyta bez zmian przez jej
-publiczny interfejs JNI (`com.pairlink.lib.NativeHelper`). To najczystsza i
-zgodna droga: klucz jest budowany w tej bibliotece, a jej ponowne użycie do
-połączenia z własnym rowerem mieści się w dozwolonym użytku dla
-interoperacyjności (art. 75 ust. 2 pkt 3 pr. aut.). Aplikacja przy starcie
-robi self-test tej biblioteki i wypisuje wynik w podglądzie.
+Oba kanały to zwykły **AES‑128‑ECB**: kanał CONTROL (handshake) kluczem
+stałym z dopełnieniem PKCS#7, kanały danych kluczem dynamicznym z handshake i
+dopełnieniem zerami. Aplikacja liczy to standardowym AES z `javax.crypto`
+(`com.pairlink.lib.NativeHelper`) — **bez żadnego kodu natywnego**, więc
+działa na każdej architekturze, także na 32‑bitowym Wear OS.
+
+Wcześniej używana była oryginalna biblioteka natywna z aplikacji INSYNC.
+Zastąpiła ją czysta Java po odtworzeniu klucza stałego z jej kodu
+(interoperacyjność z własnym rowerem, art. 75 ust. 2 pkt 3 pr. aut.).
+Zgodność bit w bit sprawdza `CryptoTest` na ramkach z prawdziwego logu jazdy.
 
 ## Zegarek (Pixel Watch 3, Wear OS)
 
-> **Stan: nie działa jeszcze na Pixel Watch 3.** Zegarek pracuje w trybie
-> 32‑bitowym (`armeabi-v7a`), a biblioteka szyfrująca z oryginalnej apki jest
-> tylko 64‑bitowa — instalacja kończy się `INSTALL_FAILED_NO_MATCHING_ABIS`.
-> Możliwe drogi: telefon jako pomost (zegarek = wyświetlacz i pilot, połączenie
-> z rowerem trzyma telefon) albo własna implementacja szyfrowania w Kotlinie.
+> **Stan:** instaluje się i działa na Pixel Watch 3 (Wear OS, Android 16).
+> Zegarek pracuje w trybie 32‑bitowym (`armeabi-v7a`) — dlatego szyfrowanie
+> jest w czystej Javie, bez biblioteki natywnej. Połączenie z rowerem z
+> zegarka czeka na pierwszy test na żywo.
 
 Osobna apka `wear` — ten sam rdzeń (protokół, szyfrowanie, usługa w tle), własny
 ekran w Wear Compose. **Samodzielna:** zegarek łączy się z rowerem bez telefonu
@@ -185,15 +187,14 @@ Wynik trafia też do logcat pod tagiem `INSYNC` (`adb logcat -s INSYNC:I`).
 
 ```
 core/   wspólny rdzeń (biblioteka Android)
-  java/com/pairlink/lib/NativeHelper.java   most JNI do oryginalnej .so
+  java/com/pairlink/lib/NativeHelper.java   szyfrowanie AES-128-ECB (javax.crypto)
   java/pl/oleg/insync/
     BafangProtocol.kt                        framing, handshake, parser, komendy
     BikeConnection.kt                        BLE GATT + kolejka + szyfrowanie
     BikeService.kt                           usługa pierwszoplanowa, auto-reconnect
     RangeEstimator.kt                        zasięg „wg jazdy" (Wh/km × BMS)
     UiState.kt                               obserwowalny stan ekranu
-  jniLibs/arm64-v8a/libnative-lib.so         oryginalna biblioteka szyfrująca
-  src/test/                                  testy logiki protokołu
+  src/test/                                  testy protokołu i szyfrowania
 app/    telefon
   java/pl/oleg/insync/MainActivity.kt        skan, uprawnienia, spięcie z usługą
   java/pl/oleg/insync/ui/CockpitScreen.kt    kokpit — Compose + Material 3
