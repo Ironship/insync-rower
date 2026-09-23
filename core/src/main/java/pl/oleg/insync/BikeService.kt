@@ -187,8 +187,11 @@ class BikeService : Service(), BikeConnection.Listener {
     }
 
     private fun build(text: String, title: String?): Notification {
+        // Rdzeń nie zna ekranu (telefon/zegarek mają inne) — otwieramy to, co
+        // launcher uznaje za główną aktywność pakietu.
+        val launch = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, launch,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val disconnect = PendingIntent.getService(
@@ -196,7 +199,7 @@ class BikeService : Service(), BikeConnection.Listener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(pl.oleg.insync.core.R.drawable.ic_notif)
             .setContentTitle(title ?: "InSync Rower")
             .setContentText(text)
             .setContentIntent(open)

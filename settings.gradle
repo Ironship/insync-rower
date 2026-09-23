@@ -13,4 +13,6 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "InsyncBike"
-include ':app'
+include ':core'   // protokół, połączenie BLE, usługa, biblioteka szyfrująca
+include ':app'    // telefon
+include ':wear'   // zegarek (Wear OS)

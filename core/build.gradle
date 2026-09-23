@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Wspólny rdzeń telefonu i zegarka: protokół Bafang CAN, połączenie BLE,
+// usługa pierwszoplanowa, estymator zasięgu i most JNI do libnative-lib.so.
+android {
+    namespace 'pl.oleg.insync.core'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 26
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    // UiState używa mutableStateOf — tylko runtime Compose, bez UI.
+    implementation platform('androidx.compose:compose-bom:2025.06.01')
+    implementation 'androidx.compose.runtime:runtime'
+
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -94,16 +94,48 @@ połączenia z własnym rowerem mieści się w dozwolonym użytku dla
 interoperacyjności (art. 75 ust. 2 pkt 3 pr. aut.). Aplikacja przy starcie
 robi self-test tej biblioteki i wypisuje wynik w podglądzie.
 
+## Zegarek (Pixel Watch 3, Wear OS)
+
+Osobna apka `wear` — ten sam rdzeń (protokół, szyfrowanie, usługa w tle), własny
+ekran w Wear Compose. **Samodzielna:** zegarek łączy się z rowerem bez telefonu
+(rower przyjmuje jednego klienta naraz — albo zegarek, albo telefon).
+
+- prędkość, bateria %, zasięg, poziom wspomagania,
+- **koronka zmienia poziom** wspomagania, przycisk przełącza światła, „Rozłącz",
+- lista rowerów do wyboru po skanowaniu.
+
+### Instalacja na zegarku (bez Sklepu Play)
+
+1. Na zegarku: **Ustawienia → System → Informacje → Wersje** — stuknij 7× w
+   *Numer kompilacji* (odblokuje *Opcje programisty*).
+2. **Ustawienia → Opcje programisty → Debugowanie ADB** = wł. oraz
+   **Debugowanie bezprzewodowe** = wł. (zegarek i komputer w tej samej sieci Wi‑Fi).
+3. W *Debugowaniu bezprzewodowym* wybierz **Sparuj nowe urządzenie** — zegarek
+   pokaże kod i adres `IP:PORT`.
+4. Na komputerze:
+   ```bash
+   adb pair IP:PORT_PAROWANIA        # wpisz kod z zegarka
+   adb connect IP:PORT               # port z głównego ekranu Debugowania bezprzewodowego
+   adb -s IP:PORT install -r wear/build/outputs/apk/release/wear-release.apk
+   ```
+5. Apka „InSync Rower" pojawi się na liście aplikacji zegarka. Przy pierwszym
+   „Szukaj roweru" zegarek zapyta o uprawnienie do urządzeń w pobliżu.
+
+`adb -s` jest potrzebne, gdy telefon też jest podpięty — inaczej adb nie wie,
+na które urządzenie instalować.
+
 ## Budowanie
 
 Wymaga tylko Android SDK (platform 36, build-tools 35) i JDK 17 — wszystko
 przez wrapper Gradle:
 
 ```bash
-./gradlew assembleDebug
+./gradlew :app:assembleDebug      # telefon
+./gradlew :wear:assembleDebug     # zegarek
 ```
 
-Wynik: `app/build/outputs/apk/debug/app-debug.apk`.
+Wyniki: `app/build/outputs/apk/debug/app-debug.apk`,
+`wear/build/outputs/apk/debug/wear-debug.apk`.
 
 Testy logiki protokołu (kolejność bajtów, klucz dynamiczny, skalowania):
 
@@ -146,19 +178,22 @@ Wynik trafia też do logcat pod tagiem `INSYNC` (`adb logcat -s INSYNC:I`).
 ## Struktura
 
 ```
-app/src/main/
+core/   wspólny rdzeń (biblioteka Android)
   java/com/pairlink/lib/NativeHelper.java   most JNI do oryginalnej .so
   java/pl/oleg/insync/
     BafangProtocol.kt                        framing, handshake, parser, komendy
     BikeConnection.kt                        BLE GATT + kolejka + szyfrowanie
     BikeService.kt                           usługa pierwszoplanowa, auto-reconnect
     RangeEstimator.kt                        zasięg „wg jazdy" (Wh/km × BMS)
-    MainActivity.kt                          skan, uprawnienia, spięcie z usługą
     UiState.kt                               obserwowalny stan ekranu
-    ui/CockpitScreen.kt                      kokpit — Compose + Material 3
-    ui/Theme.kt                              dynamiczny kolor (Material You)
   jniLibs/arm64-v8a/libnative-lib.so         oryginalna biblioteka szyfrująca
-app/src/test/                                testy logiki protokołu
+  src/test/                                  testy logiki protokołu
+app/    telefon
+  java/pl/oleg/insync/MainActivity.kt        skan, uprawnienia, spięcie z usługą
+  java/pl/oleg/insync/ui/CockpitScreen.kt    kokpit — Compose + Material 3
+  java/pl/oleg/insync/ui/Theme.kt            dynamiczny kolor (Material You)
+wear/   zegarek (Wear OS)
+  java/pl/oleg/insync/wear/WearActivity.kt   ekran zegarka — Wear Compose, koronka
 docs/PROTOKOL.md                             pełna analiza protokołu
 tools/                                       narzędzia analizy (dekoder logu itd.)
 ```
