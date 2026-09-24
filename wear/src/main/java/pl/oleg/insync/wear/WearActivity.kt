@@ -18,24 +18,27 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,9 +49,13 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import kotlinx.coroutines.delay
 import pl.oleg.insync.BafangProtocol
 import pl.oleg.insync.BikeConnection
 import pl.oleg.insync.BikeService
@@ -109,6 +116,22 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
                 }
             }
         }
+        handleConnectExtra(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleConnectExtra(intent)
+    }
+
+    /**
+     * Hak diagnostyczny: `adb shell am start -n pl.oleg.insync/.wear.WearActivity
+     * --es connect AA:BB:CC:DD:EE:FF` otwiera kokpit i zleca połączenie — pozwala
+     * obejrzeć układ ekranu i przetestować usługę bez roweru w zasięgu.
+     */
+    private fun handleConnectExtra(intent: Intent?) {
+        val addr = intent?.getStringExtra("connect") ?: return
+        if (BluetoothAdapter.checkBluetoothAddress(addr)) connectTo(addr)
     }
 
     override fun onStart() {
@@ -240,14 +263,33 @@ private fun DevicesScreen(s: UiState, onScan: () -> Unit, onPick: (String) -> Un
     }
 }
 
+/**
+ * Kokpit ułożony pod okrągły ekran (41 i 45 mm):
+ *  - górny pas zostaje dla zegara systemowego,
+ *  - prędkość z jednostką w jednej linii, rozmiar liczony z szerokości ekranu,
+ *  - bateria · zasięg i poziom w najszerszym pasie koła,
+ *  - światła jako EdgeButton, który sam dopasowuje się do dolnej krzywizny,
+ *  - rozłączenie: dotknięcie napisu stanu, potwierdzone drugim dotknięciem
+ *    w ciągu 3 s (żeby nie rozłączyć się przypadkiem w jeździe).
+ */
 @Composable
 private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onDisconnect: () -> Unit) {
     // Koronka: obrót o próg = jeden poziom w górę/dół.
     val focus = remember { FocusRequester() }
-    var acc = remember { floatArrayOf(0f) }
+    val acc = remember { floatArrayOf(0f) }
     LaunchedEffect(Unit) { focus.requestFocus() }
+
+    // Skala z szerokości ekranu: 41 mm ≈ 204 dp, 45 mm ≈ 228 dp.
+    val w = LocalConfiguration.current.screenWidthDp.toFloat()
+    val speedSp = (w * 0.23f).sp
+    val unitSp = (w * 0.058f).sp
+    val lineSp = (w * 0.075f).sp
+
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(confirm) { if (confirm) { delay(3000); confirm = false } }
+
     ScreenScaffold {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onRotaryScrollEvent { ev ->
@@ -257,40 +299,63 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
                     true
                 }
                 .focusRequester(focus)
-                .focusable()
-                .padding(horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .focusable(),
         ) {
-            // Stan sesji: „Połączono" znika, gdy łącze padnie — wtedy „Wznawiam…".
-            Text(
-                s.status,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (s.connected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "%.1f".format(s.speedKmh),
-                style = MaterialTheme.typography.displayLarge.copy(fontSize = 54.sp, fontWeight = FontWeight.Medium),
-            )
-            Text("km/h", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (s.hasBattery) "${s.batteryPct} %" else "— %", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.width(12.dp))
-                Text(if (s.hasBattery && s.rangeValid) "%.0f km".format(s.rangeKm) else "— km",
-                    style = MaterialTheme.typography.titleMedium)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // góra: miejsce na zegar systemowy; dół: na EdgeButton
+                    .padding(top = (w * 0.13f).dp, bottom = (w * 0.27f).dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                // Stan — jednocześnie przycisk rozłączenia (dwa dotknięcia).
+                Text(
+                    text = if (confirm) "Rozłączyć?" else s.status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        confirm -> MaterialTheme.colorScheme.error
+                        s.connected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier
+                        .clickable { if (confirm) { confirm = false; onDisconnect() } else confirm = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        "%.1f".format(s.speedKmh),
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = speedSp, fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                    )
+                    Text(
+                        " km/h",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = unitSp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = (w * 0.03f).dp),
+                    )
+                }
+                Text(
+                    (if (s.hasBattery) "${s.batteryPct} %" else "— %") + "  ·  " +
+                        (if (s.hasBattery && s.rangeValid) "%.0f km".format(s.rangeKm) else "— km"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = lineSp),
+                    maxLines = 1,
+                )
+                val level = when (s.pasIndex) { 0 -> "WALK"; 1 -> "0"; else -> "${s.pasIndex - 1}" }
+                Text(
+                    "wspomaganie $level",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
-            Spacer(Modifier.height(6.dp))
-            val level = when (s.pasIndex) { 0 -> "WALK"; 1 -> "0"; else -> "${s.pasIndex - 1}" }
-            Text("wspomaganie $level", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(8.dp))
-            Row {
-                Button(onClick = onLight) { Text(if (s.headlight) "Światła: wł" else "Światła: wył") }
-                Spacer(Modifier.width(6.dp))
-                Button(onClick = onDisconnect) { Text("Rozłącz") }
+            EdgeButton(
+                onClick = onLight,
+                buttonSize = EdgeButtonSize.Small,
+                colors = if (s.headlight) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                Text(if (s.headlight) "Światła wł." else "Światła")
             }
         }
     }
