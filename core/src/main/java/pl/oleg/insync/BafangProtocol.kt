@@ -250,6 +250,15 @@ class Telemetry {
     var bmsCycles: Int = 0
     var hasBms: Boolean = false
 
+    /** Prefer BMS remaining/full capacity; controller percentage is only a fallback. */
+    val stateOfChargePercent: Int
+        get() = when {
+            hasBms && bmsFullMah > 0 && bmsRemainMah in 0..bmsFullMah ->
+                (bmsRemainMah * 100 + bmsFullMah / 2) / bmsFullMah
+            hasBms && bmsRelPercent in 0..100 -> bmsRelPercent
+            else -> batteryPercent
+        }
+
     /** Napięcie nominalne pakietu: 3,6 V na ogniwo w szeregu (36 V dla 10S). */
     val nominalV: Double get() = if (bmsSeries > 0) bmsSeries * 3.6 else 36.0
 

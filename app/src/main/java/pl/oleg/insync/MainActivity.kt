@@ -347,7 +347,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
             }
             if (t.hasBattery) {
                 state.hasBattery = true
-                state.batteryPct = t.batteryPercent
+                state.batteryPct = t.stateOfChargePercent
                 state.rangeValid = t.rangeValid
                 state.rangeKm = t.rangeKm
                 state.tripKm = t.tripKm

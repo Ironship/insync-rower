@@ -207,7 +207,7 @@ class BikeService : Service(), BikeConnection.Listener {
                     t.hasBattery && t.rangeValid -> " · zasięg %.0f km".format(t.rangeKm)
                     else -> ""
                 }
-                "%.1f km/h · %d %%%s".format(t.speedKmh, t.batteryPercent, rng)
+                "%.1f km/h · %d %%%s".format(t.speedKmh, t.stateOfChargePercent, rng)
             } else "Połączono"
             BikeConnection.State.CONNECTING, BikeConnection.State.DISCOVERING,
             BikeConnection.State.HANDSHAKE -> "Łączę z rowerem…"

@@ -259,6 +259,13 @@ Offsety przepisane z `PlBleService.update_value` (numArr[5] = d0).
 Pełna mapa nazw wszystkich pól (ponad 100) jest w oryginale w tablicy
 `PlBleService.can_info` (linia 578) — każdy wpis to `(id, "0xGGSSII nazwa")`.
 
+Wskaźnik na ekranie używa `pozostała pojemność / pojemność wyuczona` z BMS,
+zaokrąglone do procentów. Gdy pojemności są nieprawidłowe, używa względnego
+procentu BMS, a dopiero potem procentu kontrolera (`0x3200`). Kontrolerowy
+procent może być niedokładny; jeśli sam BMS raportuje błędną pozostałą
+pojemność, potrzebny jest log z jazdy, by zweryfikować wskazania względem
+napięcia/prądu — nie da się wiarygodnie skorygować tego stałą krzywą.
+
 ## Zasięg — dwa źródła
 
 1. **Kontroler** (`0x3200` d6d7) — prosty szacunek skokowy wg poziomu

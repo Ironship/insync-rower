@@ -259,7 +259,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
             state.hasPas = t.pasIndex >= 0
             if (state.hasPas) state.pasIndex = t.pasIndex
             if (t.hasLive) { state.hasLive = true; state.speedKmh = t.speedKmh; state.powerW = t.voltageV * t.currentA }
-            if (t.hasBattery) { state.hasBattery = true; state.batteryPct = t.batteryPercent; state.rangeValid = t.rangeValid; state.rangeKm = t.rangeKm }
+            if (t.hasBattery) { state.hasBattery = true; state.batteryPct = t.stateOfChargePercent; state.rangeValid = t.rangeValid; state.rangeKm = t.rangeKm }
         }
     }
 
