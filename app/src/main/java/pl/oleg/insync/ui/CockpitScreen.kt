@@ -223,7 +223,7 @@ private fun ReadoutsRow(s: UiState) {
 private fun AssistCard(s: UiState, a: CockpitActions) {
     val levels = BafangProtocol.pasTable(s.pasNum).size - 2       // bez WALK i "0"
     val options = listOf("W") + (0..levels).map { it.toString() }   // indeks = pasIndex
-    val label = if (!s.connected) "—" else when (s.pasIndex) {
+    val label = if (!s.connected || !s.hasPas) "—" else when (s.pasIndex) {
         0 -> "WALK"; 1 -> "wyłączone"; else -> "poziom ${s.pasIndex - 1}"
     }
     Card(Modifier.fillMaxWidth()) {
@@ -240,9 +240,9 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
             ) {
                 options.forEachIndexed { i, text ->
                     SegmentedButton(
-                        selected = i == s.pasIndex,
+                        selected = s.hasPas && i == s.pasIndex,
                         onClick = { a.onPas(i) },
-                        enabled = s.connected,
+                        enabled = s.connected && s.hasPas,
                         shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
                         icon = {},
                         modifier = Modifier.width(48.dp).height(64.dp),
@@ -257,14 +257,14 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
                     SegmentedButton(
                         selected = !s.sport,
                         onClick = { a.onSport(false) },
-                        enabled = s.connected,
+                        enabled = s.connected && s.hasPas,
                         shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         modifier = Modifier.width(96.dp),
                     ) { Text("Eco") }
                     SegmentedButton(
                         selected = s.sport,
                         onClick = { a.onSport(true) },
-                        enabled = s.connected,
+                        enabled = s.connected && s.hasPas,
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         modifier = Modifier.width(96.dp),
                     ) { Text("Sport") }
@@ -280,12 +280,18 @@ private fun LightsCard(s: UiState, a: CockpitActions) {
         ListItem(
             headlineContent = { Text("Światła") },
             supportingContent = {
-                Text(if (!s.connected) "Brak połączenia" else if (s.headlight) "Włączone" else "Wyłączone")
+                Text(
+                    if (!s.connected) "Brak połączenia"
+                    else if (!s.hasPas) "Czekam na odczyt wspomagania"
+                    else if (s.headlight) "Włączone" else "Wyłączone"
+                )
             },
-            trailingContent = { Switch(checked = s.headlight, onCheckedChange = null, enabled = s.connected) },
+            trailingContent = {
+                Switch(checked = s.headlight, onCheckedChange = null, enabled = s.connected && s.hasPas)
+            },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier.toggleable(
-                value = s.headlight, enabled = s.connected, role = Role.Switch,
+                value = s.headlight, enabled = s.connected && s.hasPas, role = Role.Switch,
                 onValueChange = a::onLight,
             ),
         )

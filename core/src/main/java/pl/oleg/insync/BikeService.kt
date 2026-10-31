@@ -151,6 +151,10 @@ class BikeService : Service(), BikeConnection.Listener {
     }
 
     fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int, sport: Boolean) {
+        if (telemetry?.pasIndex?.let { it >= 0 } != true) {
+            onLog("Komenda pominięta — czekam na odczyt wspomagania")
+            return
+        }
         connection?.setPasAndLight(pasLevelIndex, headlightOn, pasNum, if (sport) 1 else 0)
     }
 

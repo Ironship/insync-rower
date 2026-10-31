@@ -321,6 +321,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
             setStatus(s)
             if (s == BikeConnection.State.DISCONNECTED) {
                 state.hasLive = false
+                state.hasPas = false
                 state.hasBattery = false
                 state.hasBms = false
                 state.rangeAdaptive = ""
@@ -334,6 +335,9 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
     override fun onTelemetry(t: Telemetry) {
         main.post {
             if (!state.connected) return@post
+            state.pasNum = t.pasNum
+            state.hasPas = t.pasIndex >= 0
+            if (state.hasPas) state.pasIndex = t.pasIndex
             val range = service?.range
             if (t.hasLive) {
                 state.hasLive = true

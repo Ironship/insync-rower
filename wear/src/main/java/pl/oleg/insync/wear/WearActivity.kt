@@ -241,6 +241,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
                 BikeConnection.State.READY -> { state.status = "Połączono"; state.statusKind = StatusKind.Ok }
                 BikeConnection.State.DISCONNECTED -> {
                     state.hasLive = false; state.speedKmh = 0.0
+                    state.hasPas = false
                     state.hasBattery = false; state.rangeValid = false
                     // W trwającej sesji rozłączenie jest przejściowe — usługa wznawia.
                     if (state.sessionActive) { state.status = "Wznawiam…"; state.statusKind = StatusKind.Busy }
@@ -254,6 +255,9 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     override fun onTelemetry(t: Telemetry) {
         main.post {
             if (!state.connected) return@post
+            state.pasNum = t.pasNum
+            state.hasPas = t.pasIndex >= 0
+            if (state.hasPas) state.pasIndex = t.pasIndex
             if (t.hasLive) { state.hasLive = true; state.speedKmh = t.speedKmh; state.powerW = t.voltageV * t.currentA }
             if (t.hasBattery) { state.hasBattery = true; state.batteryPct = t.batteryPercent; state.rangeValid = t.rangeValid; state.rangeKm = t.rangeKm }
         }
@@ -322,7 +326,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
             modifier = Modifier
                 .fillMaxSize()
                 .onRotaryScrollEvent { ev ->
-                    if (!s.connected) { acc[0] = 0f; return@onRotaryScrollEvent true }
+                    if (!s.connected || !s.hasPas) { acc[0] = 0f; return@onRotaryScrollEvent true }
                     acc[0] += ev.verticalScrollPixels
                     if (acc[0] > 60f) { onLevel(+1); acc[0] = 0f }
                     if (acc[0] < -60f) { onLevel(-1); acc[0] = 0f }
@@ -371,7 +375,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = lineSp),
                     maxLines = 1,
                 )
-                val level = if (!s.connected) "—" else when (s.pasIndex) {
+                val level = if (!s.connected || !s.hasPas) "—" else when (s.pasIndex) {
                     0 -> "WALK"; 1 -> "0"; else -> "${s.pasIndex - 1}"
                 }
                 Text(
@@ -383,7 +387,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
             }
             EdgeButton(
                 onClick = onLight,
-                enabled = s.connected,
+                enabled = s.connected && s.hasPas,
                 buttonSize = EdgeButtonSize.Small,
                 colors = if (s.headlight) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                 modifier = Modifier.align(Alignment.BottomCenter),

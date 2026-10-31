@@ -13,7 +13,7 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v2.4** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
+| aplikacja Android | **v2.5** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
 | łączenie + handshake szyfrowania | **potwierdzone na żywo** |
 | kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
@@ -38,6 +38,9 @@ i ponawiana przez usługę. Komendy sterujące są wysyłane tylko w stanie READ
 Kokpit blokuje sterowanie bez połączenia i pokazuje „—" zamiast prędkości
 bez odczytu. Podczas reconnectu można zatrzymać sesję przyciskiem „Rozłącz".
 Poziomy wspomagania na telefonie można przewijać poziomo na wąskim ekranie.
+Poziom wspomagania jest odczytywany z telemetrii `0x3206`, a liczba poziomów
+z `0x320c` (do tego odczytu przyjmujemy 5 dla InPocket). Sterowanie czeka na
+rozpoznany poziom PAS — samo połączenie nie ustawia wspomagania na 0 ani 3.
 
 ## Rower: Bafang CAN przez mostek PairLink
 
@@ -111,7 +114,7 @@ Zgodność bit w bit sprawdza `CryptoTest` na ramkach z prawdziwego logu jazdy.
 
 > **Stan:** instaluje się i działa na Pixel Watch 3 (Wear OS, Android 16).
 > Zegarek pracuje w trybie 32‑bitowym (`armeabi-v7a`) — dlatego szyfrowanie
-> jest w czystej Javie, bez biblioteki natywnej. Wersja aplikacji: **1.4**.
+> jest w czystej Javie, bez biblioteki natywnej. Wersja aplikacji: **1.5**.
 > Połączenie z rowerem z zegarka czeka na pierwszy test na żywo.
 
 Osobna apka `wear` — ten sam rdzeń (protokół, szyfrowanie, usługa w tle), własny

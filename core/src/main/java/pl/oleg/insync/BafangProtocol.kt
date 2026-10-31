@@ -178,6 +178,11 @@ object BafangProtocol {
             0x3206 -> { // poziom wspomagania (surowa wartość kontrolera)
                 t.pasRaw = d(0)
             }
+            0x320c -> {
+                val count = d(0)
+                if (count !in listOf(3, 4, 5, 9)) return false
+                t.pasNum = count
+            }
             0x3202 -> { // boost / walking
                 t.boost = d(0)
             }
@@ -223,7 +228,9 @@ class Telemetry {
     var rangeValid: Boolean = false // false, gdy kontroler przysłał 0xFFFF (brak szacunku)
     var tripKm: Double = 0.0       // przebieg bieżącej trasy
     var cadenceRpm: Int = 0
-    var pasRaw: Int = 0
+    var pasRaw: Int = -1
+    var pasNum: Int = 5
+    val pasIndex: Int get() = BafangProtocol.pasTable(pasNum).indexOf(pasRaw)
     var boost: Int = 0
     var hasLive: Boolean = false
     var hasBattery: Boolean = false
