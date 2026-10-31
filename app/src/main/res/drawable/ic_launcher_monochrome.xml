@@ -4,14 +4,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Jednobarwna sylwetka: obręcz + błyskawica. Używana przez ikony
-         tematyczne Androida 13+ i jako mała ikona powiadomienia. -->
     <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="6"
         android:fillColor="#00000000"
-        android:pathData="M54,54 m-27,0 a27,27 0 1,0 54,0 a27,27 0 1,0 -54,0" />
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:pathData="M36,68 m-15,0 a15,15 0 1,0 30,0 a15,15 0 1,0 -30,0 M72,68 m-15,0 a15,15 0 1,0 30,0 a15,15 0 1,0 -30,0 M36,68 L48,47 L56,68 L36,68 M48,47 L72,68 L56,68 M48,47 L42,47 M48,47 L60,47 M72,68 L68,47" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M60,33 L45,57 L54,57 L49,75 L64,50 L55,50 Z" />
+        android:pathData="M58,49 L50,61 L56,61 L52,72 L64,57 L58,57 Z" />
 </vector>

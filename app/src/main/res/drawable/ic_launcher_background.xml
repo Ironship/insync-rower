@@ -5,17 +5,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Głęboki granat z niebieskim rozbłyskiem u góry -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="20" android:startY="0"
-                android:endX="96" android:endY="108"
-                android:startColor="#2F81F7"
-                android:endColor="#0B1F4D" />
+                android:startX="18"
+                android:startY="8"
+                android:endX="94"
+                android:endY="104"
+                android:startColor="#123B61"
+                android:endColor="#071326" />
         </aapt:attr>
     </path>
-    <!-- delikatny łuk światła -->
-    <path android:pathData="M-10,26 Q54,-6 118,26 L118,-10 L-10,-10 Z" android:fillColor="#33FFFFFF" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#18FFFFFF"
+        android:strokeWidth="1.5"
+        android:pathData="M54,11 A43,43 0 1,0 54,97 A43,43 0 1,0 54,11" />
 </vector>
