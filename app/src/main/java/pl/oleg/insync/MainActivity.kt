@@ -316,11 +316,16 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
 
     override fun onState(s: BikeConnection.State, detail: String?) {
         main.post {
+            state.sessionActive = service?.sessionActive == true
             state.connected = s == BikeConnection.State.READY
             setStatus(s)
             if (s == BikeConnection.State.DISCONNECTED) {
                 state.hasLive = false
+                state.hasBattery = false
+                state.hasBms = false
+                state.rangeAdaptive = ""
                 state.speedKmh = 0.0
+                if (state.sessionActive) setStatus("Wznawiam połączenie…", StatusKind.Busy)
                 if (detail != null) log("rozłączono: $detail")
             }
         }
@@ -328,6 +333,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
 
     override fun onTelemetry(t: Telemetry) {
         main.post {
+            if (!state.connected) return@post
             val range = service?.range
             if (t.hasLive) {
                 state.hasLive = true

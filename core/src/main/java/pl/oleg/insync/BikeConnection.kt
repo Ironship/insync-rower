@@ -49,6 +49,7 @@ class BikeConnection(
     // Kanał szyfrowania negocjowany w handshake. Przed handshake dane nie są
     // deszyfrowane; po nim kanały danych używają klucza dynamicznego.
     private var dynamicReady = false
+    private var ready = false
     private var dynKey: ByteArray? = null
     private var mtuDone = false
 
@@ -60,26 +61,39 @@ class BikeConnection(
 
     fun connect(device: BluetoothDevice) {
         listener.onState(State.CONNECTING, device.address)
-        gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-        } else {
-            device.connectGatt(context, false, callback)
-        }
+        gatt = device.connectGatt(
+            context, false, callback, BluetoothDevice.TRANSPORT_LE,
+            BluetoothDevice.PHY_LE_1M_MASK, main
+        )
+        main.postDelayed({
+            if (!ready) {
+                listener.onLog("Połączenie nie jest gotowe po 20 s — ponawiam")
+                disconnect()
+            }
+        }, 20_000)
     }
 
-    fun disconnect() {
-        runOnGatt { it.disconnect() }
-        // Gdy rower jest poza zasięgiem, callback rozłączenia może nie przyjść —
-        // po chwili zamknij GATT na siłę, żeby nie zostawić wiszącego klienta.
-        main.postDelayed({
-            gatt?.let { it.close(); gatt = null; listener.onState(State.DISCONNECTED, "zamknięto") }
-        }, 2000)
+    fun disconnect(notify: Boolean = true) {
+        val old = gatt
+        gatt = null
+        main.removeCallbacksAndMessages(null)
+        dynamicReady = false
+        ready = false
+        dynKey = null
+        ops.clear()
+        opInFlight = false
+        old?.close()
+        if (notify) listener.onState(State.DISCONNECTED, "zamknięto")
     }
 
     // --- komendy wysokiego poziomu -----------------------------------------
 
     /** Ustaw poziom wspomagania (indeks tablicy PAS), światła i tryb ECO(0)/SPORT(1). */
     fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int = 5, sportEco: Int = 0) {
+        if (!ready) {
+            listener.onLog("Komenda pominięta — rower nie jest gotowy")
+            return
+        }
         val plain = BafangProtocol.buildSetPasAndLight(pasLevelIndex, headlightOn, pasNum, sportEco)
         sendOnData(plain)
         listener.onFrame("TX", plain)
@@ -102,10 +116,6 @@ class BikeConnection(
     private fun opDone() {
         opInFlight = false
         drain()
-    }
-
-    private inline fun runOnGatt(block: (BluetoothGatt) -> Unit) {
-        gatt?.let(block)
     }
 
     // --- szyfrowanie + wysyłka ---------------------------------------------
@@ -182,6 +192,7 @@ class BikeConnection(
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (g !== gatt) return
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 listener.onState(State.DISCOVERING)
                 listener.onLog("połączono (status=$status), negocjuję MTU…")
@@ -191,19 +202,17 @@ class BikeConnection(
                 main.post { g.requestMtu(247) }
                 main.postDelayed({ if (!mtuDone) { mtuDone = true; listener.onLog("brak odpowiedzi MTU — odkrywam usługi mimo to"); g.discoverServices() } }, 2500)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                dynamicReady = false
-                ops.clear()
-                opInFlight = false
+                disconnect(notify = false)
                 listener.onState(State.DISCONNECTED, "status=$status")
-                g.close()
-                gatt = null
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
             val svc = g.getService(BafangProtocol.SERVICE)
-            if (svc == null) {
-                listener.onLog("Usługa PairLink nie znaleziona — to nie ten rower?")
+            if (status != BluetoothGatt.GATT_SUCCESS || svc == null) {
+                listener.onLog("Nie udało się odkryć usługi PairLink (status=$status)")
+                disconnect(notify = false)
                 listener.onState(State.DISCONNECTED, "brak usługi")
                 return
             }
@@ -218,13 +227,15 @@ class BikeConnection(
             sendControl(BafangProtocol.handshakeHello())
             listener.onLog("hello wysłane, czekam na odpowiedź roweru…")
             main.postDelayed({
-                if (!dynamicReady && gatt != null) {
+                if (!ready && gatt != null) {
                     listener.onLog("brak odpowiedzi na hello po 8 s — sprawdź, czy rower jest włączony i nie połączony z inną apką")
+                    disconnect()
                 }
             }, 8000)
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            if (g !== gatt) return
             if (mtuDone) return
             mtuDone = true
             listener.onLog("MTU=$mtu (status=$status), odkrywam usługi…")
@@ -232,17 +243,20 @@ class BikeConnection(
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            if (g !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) listener.onLog("CCCD write status=$status (${gattStatusName(status)})")
             opDone()
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (g !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) listener.onLog("write ${c.uuid.toString().take(8)} status=$status (${gattStatusName(status)})")
             opDone()
         }
 
         @Deprecated("kompatybilność < API 33")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            if (g !== gatt) return
             @Suppress("DEPRECATION")
             handleNotify(c.uuid, c.value ?: return)
         }
@@ -250,6 +264,7 @@ class BikeConnection(
         override fun onCharacteristicChanged(
             g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray
         ) {
+            if (g !== gatt) return
             handleNotify(c.uuid, value)
         }
     }
@@ -283,6 +298,12 @@ class BikeConnection(
                 }
             }
             9 -> { // READY
+                if (!dynamicReady) {
+                    listener.onLog("READY bez uzgodnionego klucza — zamykam połączenie")
+                    disconnect()
+                    return
+                }
+                ready = true
                 listener.onState(State.READY)
                 listener.onLog("rower gotowy")
                 // Jak oryginał: zapytaj o tryb szyfrowania kanału (odp. 0x13 xx).

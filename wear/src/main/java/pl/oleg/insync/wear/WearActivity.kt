@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -81,7 +82,14 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { r -> if (r.values.all { it }) startScan() }
+    ) { r ->
+        if (r.values.all { it }) startScan()
+        else {
+            state.status = "Brak uprawnień Bluetooth"
+            state.statusKind = StatusKind.Error
+            android.util.Log.i("INSYNC", state.status)
+        }
+    }
 
     private val serviceConn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -144,11 +152,19 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         if (bound) { service?.ui = null; unbindService(serviceConn); bound = false }
     }
 
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        if (state.scanning) adapter.bluetoothLeScanner?.stopScan(scanCallback)
+        super.onDestroy()
+    }
+
     // --- skanowanie ---------------------------------------------------------
 
     private fun ensurePermissionsThenScan() {
-        val need = arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val need = required.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (need.isEmpty()) startScan() else permissionLauncher.launch(need.toTypedArray())
     }
 
@@ -164,19 +180,29 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     }
 
     private fun startScan() {
-        if (!adapter.isEnabled || state.scanning) return
+        if (!adapter.isEnabled) {
+            state.status = "Włącz Bluetooth"; state.statusKind = StatusKind.Error
+            return
+        }
+        if (state.scanning) return
+        main.removeCallbacks(stopScan)
         found.clear(); state.devices = emptyList(); state.scanning = true
         state.status = "Szukam…"; state.statusKind = StatusKind.Busy
         adapter.bluetoothLeScanner?.startScan(scanCallback)
-        main.postDelayed({
+        main.postDelayed(stopScan, 6000)
+    }
+
+    private val stopScan = Runnable {
+        if (state.scanning) {
             state.scanning = false
             adapter.bluetoothLeScanner?.stopScan(scanCallback)
             if (found.isEmpty()) { state.status = "Nie znaleziono"; state.statusKind = StatusKind.Error }
             else { state.status = "Wybierz rower"; state.statusKind = StatusKind.Idle }
-        }, 6000)
+        }
     }
 
     private fun connectTo(address: String) {
+        main.removeCallbacks(stopScan)
         if (state.scanning) { state.scanning = false; adapter.bluetoothLeScanner?.stopScan(scanCallback) }
         state.sessionActive = true
         val i = Intent(this, BikeService::class.java)
@@ -209,11 +235,13 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     override fun onState(s: BikeConnection.State, detail: String?) {
         android.util.Log.i("INSYNC", "stan: $s ${detail ?: ""}")
         main.post {
+            state.sessionActive = service?.sessionActive == true
             state.connected = s == BikeConnection.State.READY
             when (s) {
                 BikeConnection.State.READY -> { state.status = "Połączono"; state.statusKind = StatusKind.Ok }
                 BikeConnection.State.DISCONNECTED -> {
                     state.hasLive = false; state.speedKmh = 0.0
+                    state.hasBattery = false; state.rangeValid = false
                     // W trwającej sesji rozłączenie jest przejściowe — usługa wznawia.
                     if (state.sessionActive) { state.status = "Wznawiam…"; state.statusKind = StatusKind.Busy }
                     else { state.status = "Rozłączono"; state.statusKind = StatusKind.Idle }
@@ -225,6 +253,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
 
     override fun onTelemetry(t: Telemetry) {
         main.post {
+            if (!state.connected) return@post
             if (t.hasLive) { state.hasLive = true; state.speedKmh = t.speedKmh; state.powerW = t.voltageV * t.currentA }
             if (t.hasBattery) { state.hasBattery = true; state.batteryPct = t.batteryPercent; state.rangeValid = t.rangeValid; state.rangeKm = t.rangeKm }
         }
@@ -293,6 +322,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
             modifier = Modifier
                 .fillMaxSize()
                 .onRotaryScrollEvent { ev ->
+                    if (!s.connected) { acc[0] = 0f; return@onRotaryScrollEvent true }
                     acc[0] += ev.verticalScrollPixels
                     if (acc[0] > 60f) { onLevel(+1); acc[0] = 0f }
                     if (acc[0] < -60f) { onLevel(-1); acc[0] = 0f }
@@ -324,7 +354,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
                 )
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        "%.1f".format(s.speedKmh),
+                        if (s.connected && s.hasLive) "%.1f".format(s.speedKmh) else "—",
                         style = MaterialTheme.typography.displayLarge.copy(fontSize = speedSp, fontWeight = FontWeight.Medium),
                         maxLines = 1,
                     )
@@ -341,7 +371,9 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = lineSp),
                     maxLines = 1,
                 )
-                val level = when (s.pasIndex) { 0 -> "WALK"; 1 -> "0"; else -> "${s.pasIndex - 1}" }
+                val level = if (!s.connected) "—" else when (s.pasIndex) {
+                    0 -> "WALK"; 1 -> "0"; else -> "${s.pasIndex - 1}"
+                }
                 Text(
                     "wspomaganie $level",
                     style = MaterialTheme.typography.labelMedium,
@@ -351,6 +383,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
             }
             EdgeButton(
                 onClick = onLight,
+                enabled = s.connected,
                 buttonSize = EdgeButtonSize.Small,
                 colors = if (s.headlight) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                 modifier = Modifier.align(Alignment.BottomCenter),

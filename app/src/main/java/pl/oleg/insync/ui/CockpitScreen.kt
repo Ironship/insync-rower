@@ -2,6 +2,7 @@ package pl.oleg.insync.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,7 +76,6 @@ fun CockpitScreen(s: UiState, a: CockpitActions) {
         topBar = {
             TopAppBar(
                 title = { Text("InSync Rower") },
-                actions = { StatusChip(s); Spacer(Modifier.width(8.dp)) },
             )
         },
     ) { pad ->
@@ -85,6 +86,7 @@ fun CockpitScreen(s: UiState, a: CockpitActions) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 4.dp),
         ) {
+            StatusRow(s)
             SpeedBlock(s)
             Spacer(Modifier.height(16.dp))
             BatteryCard(s)
@@ -108,13 +110,18 @@ fun CockpitScreen(s: UiState, a: CockpitActions) {
             onDismissRequest = { s.replayReport = null },
             confirmButton = { TextButton(onClick = { s.replayReport = null }) { Text("OK") } },
             title = { Text("Test protokołu na logu") },
-            text = { Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
+            text = {
+                Text(
+                    report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
         )
     }
 }
 
 @Composable
-private fun StatusChip(s: UiState) {
+private fun StatusRow(s: UiState) {
     val c = MaterialTheme.colorScheme
     val color = when (s.statusKind) {
         StatusKind.Ok -> c.primary
@@ -122,11 +129,14 @@ private fun StatusChip(s: UiState) {
         StatusKind.Error -> c.error
         StatusKind.Idle -> c.outline
     }
-    AssistChip(
-        onClick = {},
-        label = { Text(s.status) },
-        leadingIcon = { Box(Modifier.size(8.dp).background(color, CircleShape)) },
-    )
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Text(s.status, style = MaterialTheme.typography.bodyMedium, color = color)
+    }
 }
 
 @Composable
@@ -134,7 +144,7 @@ private fun SpeedBlock(s: UiState) {
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = "%.1f".format(s.speedKmh),
+            text = if (s.hasLive && s.connected) "%.1f".format(s.speedKmh) else "—",
             style = MaterialTheme.typography.displayLarge.copy(fontSize = 104.sp, fontWeight = FontWeight.Medium),
             color = c.onSurface,
             textAlign = TextAlign.Center,
@@ -143,11 +153,11 @@ private fun SpeedBlock(s: UiState) {
         Spacer(Modifier.height(18.dp))
         Text("Zasięg", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
         Text(
-            text = if (s.hasBattery && s.rangeValid) "%.0f km".format(s.rangeKm) else "— km",
+            text = if (s.connected && s.hasBattery && s.rangeValid) "%.0f km".format(s.rangeKm) else "— km",
             style = MaterialTheme.typography.headlineLarge,
             color = c.onSurface,
         )
-        if (s.hasBms) {
+        if (s.connected && s.hasBms) {
             Text(s.rangeAdaptive, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
         }
     }
@@ -213,7 +223,9 @@ private fun ReadoutsRow(s: UiState) {
 private fun AssistCard(s: UiState, a: CockpitActions) {
     val levels = BafangProtocol.pasTable(s.pasNum).size - 2       // bez WALK i "0"
     val options = listOf("W") + (0..levels).map { it.toString() }   // indeks = pasIndex
-    val label = when (s.pasIndex) { 0 -> "WALK"; 1 -> "wyłączone"; else -> "poziom ${s.pasIndex - 1}" }
+    val label = if (!s.connected) "—" else when (s.pasIndex) {
+        0 -> "WALK"; 1 -> "wyłączone"; else -> "poziom ${s.pasIndex - 1}"
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -222,14 +234,18 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
                 Text(label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             }
             // Wysokie segmenty: to jest dotykane w jeździe, w rękawiczkach.
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 14.dp).height(64.dp)) {
+            SingleChoiceSegmentedButtonRow(
+                Modifier.fillMaxWidth().padding(top = 14.dp)
+                    .horizontalScroll(rememberScrollState()).height(64.dp),
+            ) {
                 options.forEachIndexed { i, text ->
                     SegmentedButton(
                         selected = i == s.pasIndex,
                         onClick = { a.onPas(i) },
+                        enabled = s.connected,
                         shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
                         icon = {},
-                        modifier = Modifier.height(64.dp),
+                        modifier = Modifier.width(48.dp).height(64.dp),
                     ) { Text(text, style = MaterialTheme.typography.titleLarge) }
                 }
             }
@@ -241,12 +257,14 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
                     SegmentedButton(
                         selected = !s.sport,
                         onClick = { a.onSport(false) },
+                        enabled = s.connected,
                         shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         modifier = Modifier.width(96.dp),
                     ) { Text("Eco") }
                     SegmentedButton(
                         selected = s.sport,
                         onClick = { a.onSport(true) },
+                        enabled = s.connected,
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         modifier = Modifier.width(96.dp),
                     ) { Text("Sport") }
@@ -261,17 +279,22 @@ private fun LightsCard(s: UiState, a: CockpitActions) {
     Card(Modifier.fillMaxWidth()) {
         ListItem(
             headlineContent = { Text("Światła") },
-            supportingContent = { Text(if (s.headlight) "Włączone" else "Wyłączone") },
-            trailingContent = { Switch(checked = s.headlight, onCheckedChange = { a.onLight(it) }) },
+            supportingContent = {
+                Text(if (!s.connected) "Brak połączenia" else if (s.headlight) "Włączone" else "Wyłączone")
+            },
+            trailingContent = { Switch(checked = s.headlight, onCheckedChange = null, enabled = s.connected) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable { a.onLight(!s.headlight) },
+            modifier = Modifier.toggleable(
+                value = s.headlight, enabled = s.connected, role = Role.Switch,
+                onValueChange = a::onLight,
+            ),
         )
     }
 }
 
 @Composable
 private fun ConnectButton(s: UiState, a: CockpitActions) {
-    if (s.connected) {
+    if (s.sessionActive || s.connected) {
         OutlinedButton(onClick = a::onDisconnect, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Rozłącz")
         }

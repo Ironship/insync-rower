@@ -1,13 +1,16 @@
 package pl.oleg.insync
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
@@ -57,6 +60,7 @@ class BikeService : Service(), BikeConnection.Listener {
 
     private var address: String? = null
     private var wantConnected = false
+    val sessionActive: Boolean get() = wantConnected
     private var retryDelayMs = 3000L
     private var lastNotifMs = 0L
 
@@ -74,31 +78,45 @@ class BikeService : Service(), BikeConnection.Listener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CONNECT -> {
-                address = intent.getStringExtra(EXTRA_ADDRESS) ?: address
+                val addr = intent.getStringExtra(EXTRA_ADDRESS)
+                if (addr == null || !BluetoothAdapter.checkBluetoothAddress(addr)) {
+                    onLog("Nieprawidłowy adres roweru")
+                    stopSession("nieprawidłowy adres")
+                    return START_NOT_STICKY
+                }
+                val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    Manifest.permission.BLUETOOTH_CONNECT else Manifest.permission.BLUETOOTH
+                if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                    onLog("Brak uprawnienia Bluetooth — otwórz aplikację i przyznaj zgodę")
+                    stopSession("brak uprawnienia Bluetooth")
+                    return START_NOT_STICKY
+                }
+                address = addr
                 wantConnected = true
                 retryDelayMs = 3000L
                 goForeground(build("Łączę z rowerem…", null))
                 connectNow()
             }
-            ACTION_DISCONNECT -> {
-                wantConnected = false
-                main.removeCallbacksAndMessages(null)
-                connection?.disconnect()
-                connection = null
-                state = BikeConnection.State.DISCONNECTED
-                ui?.onState(state, "na żądanie")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
+            ACTION_DISCONNECT -> stopSession("na żądanie")
             null -> {
-                // Usługa wznowiona przez system po ubiciu procesu — wróć do roweru.
-                if (wantConnected && address != null) {
-                    goForeground(build("Wznawiam połączenie…", null))
-                    connectNow()
-                }
+                if (!wantConnected) stopSelf()
             }
         }
-        return START_STICKY
+        // ponytail: Android odtwarza polecenie z adresem po ubiciu procesu, bez własnego magazynu sesji.
+        return if (wantConnected) START_REDELIVER_INTENT else START_NOT_STICKY
+    }
+
+    private fun stopSession(detail: String) {
+        wantConnected = false
+        main.removeCallbacksAndMessages(null)
+        connection?.disconnect(notify = false)
+        connection = null
+        telemetry = null
+        range.reset()
+        state = BikeConnection.State.DISCONNECTED
+        ui?.onState(state, detail)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun goForeground(n: Notification) {
@@ -110,6 +128,7 @@ class BikeService : Service(), BikeConnection.Listener {
     }
 
     private fun connectNow() {
+        main.removeCallbacksAndMessages(null)
         val addr = address ?: return
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         if (adapter == null || !adapter.isEnabled) {
@@ -117,8 +136,9 @@ class BikeService : Service(), BikeConnection.Listener {
             scheduleReconnect()
             return
         }
-        val dev = try { adapter.getRemoteDevice(addr) } catch (t: Throwable) { null } ?: return
-        connection?.disconnect()
+        val dev = adapter.getRemoteDevice(addr)
+        connection?.disconnect(notify = false)
+        telemetry = null
         connection = BikeConnection(applicationContext, this).also { it.connect(dev) }
     }
 
@@ -137,11 +157,17 @@ class BikeService : Service(), BikeConnection.Listener {
     // --- zdarzenia z połączenia ----------------------------------------------
 
     override fun onState(state: BikeConnection.State, detail: String?) {
+        if (!wantConnected) return
         this.state = state
         ui?.onState(state, detail)
         when (state) {
-            BikeConnection.State.READY -> { retryDelayMs = 3000L; updateNotification(force = true) }
+            BikeConnection.State.READY -> {
+                main.removeCallbacksAndMessages(null)
+                retryDelayMs = 3000L
+                updateNotification(force = true)
+            }
             BikeConnection.State.DISCONNECTED -> {
+                telemetry = null
                 range.reset()
                 if (wantConnected) { updateNotification(force = true, title = "Utracono połączenie"); scheduleReconnect() }
             }
@@ -150,6 +176,7 @@ class BikeService : Service(), BikeConnection.Listener {
     }
 
     override fun onTelemetry(t: Telemetry) {
+        if (!wantConnected) return
         telemetry = t
         if (t.hasLive) range.feed(t.speedKmh, t.voltageV * t.currentA, System.currentTimeMillis())
         ui?.onTelemetry(t)
@@ -210,8 +237,9 @@ class BikeService : Service(), BikeConnection.Listener {
     }
 
     override fun onDestroy() {
+        wantConnected = false
         main.removeCallbacksAndMessages(null)
-        connection?.disconnect()
+        connection?.disconnect(notify = false)
         connection = null
         super.onDestroy()
     }

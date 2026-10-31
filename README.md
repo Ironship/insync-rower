@@ -13,7 +13,7 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v2.0** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu), 25 testów przechodzi |
+| aplikacja Android | **v2.3** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
 | łączenie + handshake szyfrowania | **potwierdzone na żywo** |
 | kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
@@ -28,6 +28,16 @@ Połączeniem zarządza usługa pierwszoplanowa (`BikeService`), więc sesja
 przeżywa zablokowanie ekranu — w pasku powiadomień jest stały wpis z
 prędkością, baterią i zasięgiem oraz przyciskiem „Rozłącz". Po utracie łącza
 apka łączy się ponownie sama.
+
+Po ubiciu procesu przez system Android odtwarza polecenie połączenia wraz
+z adresem (`START_REDELIVER_INTENT`). „Rozłącz" zatrzymuje sesję i jej
+odtwarzanie. Nie obejmuje to wymuszonego zatrzymania aplikacji ani restartu
+urządzenia. Po odebraniu zgody Bluetooth trzeba przyznać ją ponownie w apce.
+Próba połączenia bez stanu READY jest zamykana po 20 s (handshake po 8 s)
+i ponawiana przez usługę. Komendy sterujące są wysyłane tylko w stanie READY.
+Kokpit blokuje sterowanie bez połączenia i pokazuje „—" zamiast prędkości
+bez odczytu. Podczas reconnectu można zatrzymać sesję przyciskiem „Rozłącz".
+Poziomy wspomagania na telefonie można przewijać poziomo na wąskim ekranie.
 
 ## Rower: Bafang CAN przez mostek PairLink
 
@@ -101,8 +111,8 @@ Zgodność bit w bit sprawdza `CryptoTest` na ramkach z prawdziwego logu jazdy.
 
 > **Stan:** instaluje się i działa na Pixel Watch 3 (Wear OS, Android 16).
 > Zegarek pracuje w trybie 32‑bitowym (`armeabi-v7a`) — dlatego szyfrowanie
-> jest w czystej Javie, bez biblioteki natywnej. Połączenie z rowerem z
-> zegarka czeka na pierwszy test na żywo.
+> jest w czystej Javie, bez biblioteki natywnej. Wersja aplikacji: **1.3**.
+> Połączenie z rowerem z zegarka czeka na pierwszy test na żywo.
 
 Osobna apka `wear` — ten sam rdzeń (protokół, szyfrowanie, usługa w tle), własny
 ekran w Wear Compose. **Samodzielna:** zegarek łączy się z rowerem bez telefonu
@@ -127,7 +137,9 @@ ekran w Wear Compose. **Samodzielna:** zegarek łączy się z rowerem bez telefo
    adb -s IP:PORT install -r wear/build/outputs/apk/release/wear-release.apk
    ```
 5. Apka „InSync Rower" pojawi się na liście aplikacji zegarka. Przy pierwszym
-   „Szukaj roweru" zegarek zapyta o uprawnienie do urządzeń w pobliżu.
+   „Szukaj roweru" zegarek zapyta o uprawnienie do urządzeń w pobliżu
+   (Android 12+) albo lokalizacji (Android 11; wymagane też włączenie
+   lokalizacji systemowej do skanowania BLE).
 
 `adb -s` jest potrzebne, gdy telefon też jest podpięty — inaczej adb nie wie,
 na które urządzenie instalować.
@@ -170,7 +182,7 @@ bash tools/deploy.sh
 ## Weryfikacja protokołu bez jazdy
 
 Apka potrafi odtworzyć całą sesję z zapisanego logu — przez tę samą
-bibliotekę `.so`, którą użyłaby na żywo. To sprawdza handshake, klucz
+implementację AES w Javie, której używa na żywo. To sprawdza handshake, klucz
 dynamiczny i parser telemetrii na prawdziwych danych, bez wsiadania na rower.
 
 1. Wyeksportuj ramki z logu:
@@ -178,7 +190,7 @@ dynamiczny i parser telemetrii na prawdziwych danych, bez wsiadania na rower.
 2. Wgraj na telefon:
    `adb push capture/frames.csv /sdcard/Android/data/pl.oleg.insync/files/frames.csv`
 3. W apce: „Test protokołu na zapisanym logu" (albo uruchom apkę — zrobi to
-   automatycznie, jeśli plik jest). Wynik: czy `.so` działa, czy zbudowano
+   automatycznie, jeśli plik jest). Wynik: czy szyfrowanie działa, czy zbudowano
    klucz dynamiczny, ile ramek CAN rozpoznano, zakresy prędkości/baterii.
 
 Wynik trafia też do logcat pod tagiem `INSYNC` (`adb logcat -s INSYNC:I`).
