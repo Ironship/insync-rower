@@ -99,7 +99,7 @@ Everything below is broadcast by the bike on the CAN bus, decoded from an
 8-minute ride log (`tools/snoop_decode.py`, then decrypted with the session key).
 
 The **motor controller** identifies itself as `CR S10R.250.FC 3.0`, serial
-`***REDACTED***` — a Bafang "S" series controller for a hub motor, **250 W**, version 3.0.
+a Bafang "S" series controller for a hub motor, **250 W**, version 3.0.
 The motor itself has no node on the bus, so its model code does not appear in
 the log; it is a **Bafang rear hub motor** in a **36 V** system.
 
@@ -110,8 +110,8 @@ the log; it is a **Bafang rear hub motor** in a **36 V** system.
 | Cell layout | **10S5P** — 10 series × 5 parallel = 50 cells |
 | Voltage | nominal 36 V (10 × 3.6 V), full ~42 V |
 | Design capacity | **10 000 mAh ≈ 360 Wh** |
-| Learned capacity | 10 467 mAh (healthy pack) |
-| Health (SOH) / cycles | **100% / 18 cycles** |
+| Learned capacity | ≈10.5 Ah (healthy pack) |
+| Health (SOH) / cycles | **100% / under 20 cycles** |
 | Reading at 85% | 40.6 V pack, ~4.06 V per cell, 18–19 °C |
 | Cells | ~2000 mAh each — almost certainly 18650 format |
 

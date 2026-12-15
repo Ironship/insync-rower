@@ -119,7 +119,7 @@ The vendor service `49d554a6-76b1-11e9-8f9e-2a86e4085a59` belongs to
 | `0x0015` | `49d55ce4` | firmware (OTA) | - |
 | `0x0017` | `49d55e56` | CONTROL / handshake | 12 |
 
-Frame number reported during pairing: *****REDACTED***** (probably AuthPIN —
+A frame number is reported during pairing (value redacted here; probably AuthPIN —
 `APPController_AuthPIN=165`; not part of the encryption key).
 
 ## Transport is encrypted: AES-128-ECB
@@ -261,7 +261,7 @@ Offsets transcribed from `PlBleService.update_value` (`numArr[5]` = d0).
 | | design capacity | d2,d3 | mAh | `10 27` → 10,000 |
 | `0x6401` | cycle counter | d0,d1 | | 18 |
 | `0x6402.` | cell voltages 1–4, 5–8, … | pairs | mV | `de 0f` → 4.062 V |
-| `0x0000.03` | controller model/serial | ASCII | | `CR S10R.250.FC 3.0`, `***REDACTED***` |
+| `0x0000.03` | controller model/serial | ASCII | | `CR S10R.250.FC 3.0`, *(serial redacted)* |
 
 The full map of all field names (over 100) is in the original `can_info` table
 of `PlBleService.can_info` (line 578) — each entry is `(id, "0xGGSSII name")`.
