@@ -13,7 +13,7 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v2.9** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
+| aplikacja Android | **v2.10** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
 | łączenie + handshake szyfrowania | **potwierdzone na żywo** |
 | kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |

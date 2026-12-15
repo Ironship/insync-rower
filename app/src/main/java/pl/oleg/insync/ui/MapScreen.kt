@@ -347,15 +347,29 @@ private fun RangeLegendCard(controller: MapController, s: UiState) {
 private fun MapLibreView(controller: MapController, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mapView = remember {
+    var mapError by remember { mutableStateOf<String?>(null) }
+    val mapView: MapView? = remember {
         try {
             MapLibre.getInstance(context.applicationContext)
-        } catch (_: Throwable) {
+            MapView(context).apply {
+                onCreate(null)
+                getMapAsync { map -> controller.onMapReady(map) }
+            }
+        } catch (t: Throwable) {
+            mapError = t.message ?: t.javaClass.simpleName
+            null
         }
-        MapView(context).apply {
-            onCreate(null)
-            getMapAsync { map -> controller.onMapReady(map) }
+    }
+    if (mapView == null) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                "Nie udało się uruchomić mapy: ${mapError ?: "błąd"}",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(24.dp),
+            )
         }
+        return
     }
     DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->

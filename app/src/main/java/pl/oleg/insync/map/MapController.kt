@@ -69,6 +69,7 @@ class MapController(context: Context) {
     private var lastErrorCenter: LatLon? = null
 
     private var map: MapLibreMap? = null
+    private var mapGeneration = 0
     private var style: Style? = null
     private var styleReady = false
     private var didCenter = false
@@ -325,6 +326,19 @@ class MapController(context: Context) {
 
     private fun startMapTilesDownload(m: RegionMeta) {
         regionState = RegionUiState.Downloading("Pobieram kafle mapy offline…", 0f)
+        try {
+            startMapTilesDownloadInner(m)
+        } catch (t: Throwable) {
+            store.tilesReady = false
+            val c = LatLon(m.centerLat, m.centerLon)
+            lastErrorCenter = c
+            regionState = RegionUiState.Error(
+                "Nie udało się pobrać kafli mapy: ${t.message ?: t.javaClass.simpleName}", c,
+            )
+        }
+    }
+
+    private fun startMapTilesDownloadInner(m: RegionMeta) {
         OfflineMapManager(appContext).download(
             m,
             onProgress = { p ->
@@ -425,26 +439,36 @@ class MapController(context: Context) {
     // ---- MapLibre map ---------------------------------------------------
 
     fun onMapReady(m: MapLibreMap) {
+        val gen = ++mapGeneration
         map = m
         style = null
         styleReady = false
         didCenter = false
-        m.uiSettings?.setCompassEnabled(true)
-        m.uiSettings?.setAttributionEnabled(false)
-        m.uiSettings?.setLogoEnabled(false)
-        m.uiSettings?.setRotateGesturesEnabled(true)
-        m.uiSettings?.setTiltGesturesEnabled(true)
-        val json = styleJson ?: store.loadStyleJson()
-        val builder = if (json != null) {
-            Style.Builder().fromJson(json)
-        } else {
-            Style.Builder().fromUri(RegionBuilder.STYLE_URL)
-        }
-        m.setStyle(builder, object : Style.OnStyleLoaded {
-            override fun onStyleLoaded(st: Style) {
-                onStyleLoaded(st)
+        try {
+            m.uiSettings?.setCompassEnabled(true)
+            m.uiSettings?.setAttributionEnabled(false)
+            m.uiSettings?.setLogoEnabled(false)
+            m.uiSettings?.setRotateGesturesEnabled(true)
+            m.uiSettings?.setTiltGesturesEnabled(true)
+            val json = styleJson ?: store.loadStyleJson()
+            val builder = if (json != null) {
+                Style.Builder().fromJson(json)
+            } else {
+                Style.Builder().fromUri(RegionBuilder.STYLE_URL)
             }
-        })
+            m.setStyle(builder, object : Style.OnStyleLoaded {
+                override fun onStyleLoaded(st: Style) {
+                    if (gen != mapGeneration || map !== m) return
+                    try {
+                        onStyleLoaded(st)
+                    } catch (_: Throwable) {
+                        styleReady = false
+                    }
+                }
+            })
+        } catch (_: Throwable) {
+            styleReady = false
+        }
     }
 
     private fun onStyleLoaded(st: Style) {
@@ -497,6 +521,7 @@ class MapController(context: Context) {
     }
 
     fun onMapDestroyed() {
+        mapGeneration++
         map = null
         style = null
         styleReady = false

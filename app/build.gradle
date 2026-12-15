@@ -20,8 +20,8 @@ android {
         applicationId 'pl.oleg.insync'
         minSdk 26
         targetSdk 36
-        versionCode 20
-        versionName '2.9'
+        versionCode 21
+        versionName '2.10'
     }
 
     if (hasRelease) {
@@ -70,5 +70,5 @@ dependencies {
     implementation 'androidx.activity:activity-compose:1.10.1'
 
     // Darmowe mapy offline (MapLibre Native + kafle OpenFreeMap)
-    implementation 'org.maplibre.gl:android-sdk:13.8.0'
+    implementation 'org.maplibre.gl:android-sdk:11.13.5'
 }
