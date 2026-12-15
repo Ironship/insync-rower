@@ -33,6 +33,16 @@ data class RangeResult(
     val clipped: Boolean,
 )
 
+data class LevelRangeResult(
+    val level: Int,
+    val bandGeoJson: String?,
+    val reachableGeoJson: String?,
+    val reachableAreaKm2: Double,
+    val bandAreaKm2: Double,
+    val reachableNodes: Int,
+    val clipped: Boolean,
+)
+
 /** Compact road graph: nodes with elevation, directed edges with length and elevation delta. */
 class RoadGraph(
     val lat: FloatArray,
@@ -142,26 +152,65 @@ object RangeEngine {
         climbWhPerM: Double,
         onStage: ((String) -> Unit)? = null,
     ): RangeResult {
-        if (budgetWh <= 0.5 || graph.nodeCount == 0) return RangeResult(null, 0.0, 0, false)
+        val one = computeLevels(
+            graph, meta, startLat, startLon, budgetWh, baseWhPerKm, climbWhPerM,
+            doubleArrayOf(1.0), onStage,
+        ).firstOrNull() ?: return RangeResult(null, 0.0, 0, false)
+        return RangeResult(one.reachableGeoJson, one.reachableAreaKm2, one.reachableNodes, one.clipped)
+    }
+
+    /**
+     * Computes range masks for several assist/consumption factors in one pass.
+     * factors[i] is the relative consumption multiplier of level i + 1; factors must be
+     * positive and non-decreasing (higher assist -> smaller range).
+     *
+     * Returns, for each level, the full reachable polygon (used for its outline) and the
+     * band polygon (area reachable at this level but not at the next higher level), so the
+     * map can paint distinct concentric zones from green (level 1) to red (highest level).
+     */
+    fun computeLevels(
+        graph: RoadGraph,
+        meta: RegionMeta,
+        startLat: Double,
+        startLon: Double,
+        budgetWh: Double,
+        baseWhPerKm: Double,
+        climbWhPerM: Double,
+        factors: DoubleArray,
+        onStage: ((String) -> Unit)? = null,
+    ): List<LevelRangeResult> {
+        if (factors.isEmpty()) return emptyList()
+        if (budgetWh <= 0.5 || graph.nodeCount == 0) {
+            return factors.indices.map {
+                LevelRangeResult(it + 1, null, null, 0.0, 0.0, 0, false)
+            }
+        }
+        val count = factors.size
+        val safeFactors = DoubleArray(count) {
+            val f = factors[it]
+            if (f.isFinite() && f > 0.0) f else 1.0
+        }
+        val minFactor = safeFactors.minOrNull() ?: 1.0
+        val maxThreshold = budgetWh / minFactor
+
         val n = graph.nodeCount
         val dist = DoubleArray(n) { Double.POSITIVE_INFINITY }
         val (startNode, _) = graph.nearestNode(startLat, startLon)
         dist[startNode] = 0.0
         val heap = MinHeap(1024)
         heap.push(startNode, 0.0)
-        var reachable = 0
         while (!heap.isEmpty) {
             val u = heap.pop()
             val du = heap.lastCost
             if (du > dist[u] + EPS) continue
-            reachable++
+            if (du > maxThreshold + EPS) break
             val from = graph.offsets[u]
             val until = graph.offsets[u + 1]
             for (e in from until until) {
                 val v = graph.to[e]
                 val cost = edgeCost(graph.lenM[e], graph.dEle[e], baseWhPerKm, climbWhPerM)
                 val nd = du + cost
-                if (nd <= budgetWh + EPS && nd < dist[v] - EPS) {
+                if (nd <= maxThreshold + EPS && nd < dist[v] - EPS) {
                     dist[v] = nd
                     heap.push(v, nd)
                 }
@@ -179,85 +228,130 @@ object RangeEngine {
         val cols = max(32, Math.ceil(2.0 * meta.radiusM / 200.0).toInt())
         val rows = cols
         val cellM = 2.0 * meta.radiusM / cols
-        val mask = BooleanArray(cols * rows)
+        val cellAreaKm2 = (cellM / 1000.0) * (cellM / 1000.0)
 
         fun gx(lon: Double): Int = ((lon - lonW) / (lonE - lonW) * cols).toInt().coerceIn(0, cols - 1)
         fun gy(lat: Double): Int = ((latN - lat) / (latN - latS) * rows).toInt().coerceIn(0, rows - 1)
 
-        fun mark(ix: Int, iy: Int) {
-            for (dy in -1..1) {
-                val y = iy + dy
-                if (y !in 0 until rows) continue
-                for (dx in -1..1) {
-                    val x = ix + dx
-                    if (x in 0 until cols) mask[y * cols + x] = true
-                }
-            }
-        }
-
-        fun line(ax: Int, ay: Int, bx: Int, by: Int) {
-            var x = ax
-            var y = ay
-            val dx = abs(bx - ax)
-            val sx = if (ax < bx) 1 else -1
-            val dy = -abs(by - ay)
-            val sy = if (ay < by) 1 else -1
-            var err = dx + dy
-            while (true) {
-                mark(x, y)
-                if (x == bx && y == by) break
-                val e2 = 2 * err
-                if (e2 >= dy) {
-                    err += dy
-                    x += sx
-                }
-                if (e2 <= dx) {
-                    err += dx
-                    y += sy
-                }
-            }
-        }
-
-        mark(gx(startLon), gy(startLat))
-        var clipped = false
+        val startGx = gx(startLon)
+        val startGy = gy(startLat)
         val clipLimit = meta.radiusM * 0.92
-        for (u in 0 until n) {
-            val du = dist[u]
-            if (du > budgetWh + EPS) continue
-            val latU = graph.lat[u].toDouble()
-            val lonU = graph.lon[u].toDouble()
-            val ax = gx(lonU)
-            val ay = gy(latU)
-            if (distanceM(meta.centerLat, meta.centerLon, latU, lonU) > clipLimit) clipped = true
-            val from = graph.offsets[u]
-            val until = graph.offsets[u + 1]
-            for (e in from until until) {
-                val v = graph.to[e]
-                val latV = graph.lat[v].toDouble()
-                val lonV = graph.lon[v].toDouble()
-                val cost = edgeCost(graph.lenM[e], graph.dEle[e], baseWhPerKm, climbWhPerM)
-                if (cost <= EPS) continue
-                if (du + cost <= budgetWh + EPS) {
-                    line(ax, ay, gx(lonV), gy(latV))
-                } else {
-                    val frac = ((budgetWh - du) / cost).toFloat()
-                    if (frac > 0.02f) {
-                        val latP = latU + (latV - latU) * frac
-                        val lonP = lonU + (lonV - lonU) * frac
-                        line(ax, ay, gx(lonP), gy(latP))
+
+        val masks = Array(count) { BooleanArray(cols * rows) }
+        val reachableNodes = IntArray(count)
+        val clippedFlags = BooleanArray(count)
+
+        for (idx in 0 until count) {
+            val threshold = budgetWh / safeFactors[idx]
+            val mask = masks[idx]
+
+            fun mark(ix: Int, iy: Int) {
+                for (dy in -1..1) {
+                    val y = iy + dy
+                    if (y !in 0 until rows) continue
+                    for (dx in -1..1) {
+                        val x = ix + dx
+                        if (x in 0 until cols) mask[y * cols + x] = true
                     }
                 }
             }
+
+            fun line(ax: Int, ay: Int, bx: Int, by: Int) {
+                var x = ax
+                var y = ay
+                val dx = abs(bx - ax)
+                val sx = if (ax < bx) 1 else -1
+                val dy = -abs(by - ay)
+                val sy = if (ay < by) 1 else -1
+                var err = dx + dy
+                while (true) {
+                    mark(x, y)
+                    if (x == bx && y == by) break
+                    val e2 = 2 * err
+                    if (e2 >= dy) {
+                        err += dy
+                        x += sx
+                    }
+                    if (e2 <= dx) {
+                        err += dx
+                        y += sy
+                    }
+                }
+            }
+
+            mark(startGx, startGy)
+            var reach = 0
+            var clipped = false
+            for (u in 0 until n) {
+                val du = dist[u]
+                if (du > threshold + EPS) continue
+                reach++
+                val latU = graph.lat[u].toDouble()
+                val lonU = graph.lon[u].toDouble()
+                val ax = gx(lonU)
+                val ay = gy(latU)
+                if (distanceM(meta.centerLat, meta.centerLon, latU, lonU) > clipLimit) clipped = true
+                val from = graph.offsets[u]
+                val until = graph.offsets[u + 1]
+                for (e in from until until) {
+                    val v = graph.to[e]
+                    val latV = graph.lat[v].toDouble()
+                    val lonV = graph.lon[v].toDouble()
+                    val cost = edgeCost(graph.lenM[e], graph.dEle[e], baseWhPerKm, climbWhPerM)
+                    if (cost <= EPS) continue
+                    if (du + cost <= threshold + EPS) {
+                        line(ax, ay, gx(lonV), gy(latV))
+                    } else {
+                        val frac = ((threshold - du) / cost).toFloat()
+                        if (frac > 0.02f) {
+                            val latP = latU + (latV - latU) * frac
+                            val lonP = lonU + (lonV - lonU) * frac
+                            line(ax, ay, gx(lonP), gy(latP))
+                        }
+                    }
+                }
+            }
+            reachableNodes[idx] = reach
+            clippedFlags[idx] = clipped
         }
 
-        var filled = 0
-        for (b in mask) if (b) filled++
-        if (filled == 0) return RangeResult(null, 0.0, reachable, clipped)
-        val areaKm2 = filled * (cellM / 1000.0) * (cellM / 1000.0)
-
         onStage?.invoke("Rysuję obszar zasięgu…")
-        val geo = buildGeoJson(mask, cols, rows, latN, latS, lonW, lonE)
-        return RangeResult(geo, areaKm2, reachable, clipped)
+        val results = ArrayList<LevelRangeResult>(count)
+        for (idx in 0 until count) {
+            val mask = masks[idx]
+            var filled = 0
+            for (b in mask) if (b) filled++
+            val reachableGeo = if (filled > 0) {
+                buildGeoJson(mask, cols, rows, latN, latS, lonW, lonE)
+            } else {
+                null
+            }
+            val bandMask = if (idx < count - 1) {
+                val inner = masks[idx + 1]
+                BooleanArray(mask.size) { i -> mask[i] && !inner[i] }
+            } else {
+                mask
+            }
+            var bandFilled = 0
+            for (b in bandMask) if (b) bandFilled++
+            val bandGeo = if (bandFilled > 0) {
+                buildGeoJson(bandMask, cols, rows, latN, latS, lonW, lonE)
+            } else {
+                null
+            }
+            results.add(
+                LevelRangeResult(
+                    level = idx + 1,
+                    bandGeoJson = bandGeo,
+                    reachableGeoJson = reachableGeo,
+                    reachableAreaKm2 = filled * cellAreaKm2,
+                    bandAreaKm2 = bandFilled * cellAreaKm2,
+                    reachableNodes = reachableNodes[idx],
+                    clipped = clippedFlags[idx],
+                ),
+            )
+        }
+        return results
     }
 
     private fun edgeCost(lenM: Float, dEle: Float, baseWhPerKm: Double, climbWhPerM: Double): Double {

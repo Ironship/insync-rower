@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,34 +24,46 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.fillColor
 import org.maplibre.android.style.layers.PropertyFactory.fillOpacity
-import org.maplibre.android.style.layers.PropertyFactory.fillOutlineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.sources.GeoJsonSource
+import pl.oleg.insync.BafangProtocol
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 sealed class RegionUiState {
     object Checking : RegionUiState()
     object Locating : RegionUiState()
-    data class NoRegion(val lat: Double, val lon: Double, val radiusM: Double) : RegionUiState()
     data class Downloading(val stage: String, val progress: Float?) : RegionUiState()
     data class TilesPending(val meta: RegionMeta) : RegionUiState()
     data class Ready(val meta: RegionMeta) : RegionUiState()
-    data class OutsideRegion(val location: LatLon, val meta: RegionMeta) : RegionUiState()
     data class Error(val message: String, val center: LatLon?) : RegionUiState()
 }
 
+data class GeocodeResult(val displayName: String, val lat: Double, val lon: Double)
+
+data class LevelRangeUi(
+    val level: Int,
+    val areaKm2: Double,
+    val clipped: Boolean,
+    val bandGeoJson: String?,
+    val outlineGeoJson: String?,
+    val whPerKm: Double,
+)
+
 /**
- * Map feature state: GPS location, offline region download, road graph, battery-aware
- * range polygon and MapLibre source/layer updates.
+ * Map feature state: GPS location, address search, automatic offline region download,
+ * road graph with elevation, multi-level battery range polygons and MapLibre layers.
  */
 class MapController(context: Context) {
     private val appContext = context.applicationContext
@@ -58,6 +71,7 @@ class MapController(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val bg = Executors.newSingleThreadExecutor()
     private val rangeExec = Executors.newSingleThreadExecutor()
+    private val searchExec = Executors.newSingleThreadExecutor()
     private val locationManager =
         appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
@@ -65,8 +79,10 @@ class MapController(context: Context) {
     private var graph: RoadGraph? = null
     private var styleJson: String? = null
     private var storedChecked = false
+    private var mapVisible = false
     private var locationStarted = false
     private var lastErrorCenter: LatLon? = null
+    private var tilesSetupRunning = false
 
     private var map: MapLibreMap? = null
     private var mapGeneration = 0
@@ -74,20 +90,31 @@ class MapController(context: Context) {
     private var styleReady = false
     private var didCenter = false
 
-    private var rangeGeoJson: String? = null
+    private val levelBandGeoJson = arrayOfNulls<String>(6)
+    private val levelOutlineGeoJson = arrayOfNulls<String>(6)
     private var rangeGeneration = 0
+    private var rangeRunning = false
+    private var rangePending = false
     private var lastQueuedBudget = Double.NaN
     private var lastQueuedBase = Double.NaN
     private var lastQueuedLoc: LatLon? = null
 
+    private var addressSearchGen = 0
+
     var regionState by mutableStateOf<RegionUiState>(RegionUiState.Checking)
     var location by mutableStateOf<LatLon?>(null)
+    var selectedAddress by mutableStateOf<GeocodeResult?>(null)
+    var addressResults by mutableStateOf<List<GeocodeResult>?>(null)
+    var addressSearching by mutableStateOf(false)
+    var addressError by mutableStateOf<String?>(null)
     var packVersion by mutableStateOf(0)
 
+    var levelRanges by mutableStateOf<List<LevelRangeUi>>(emptyList())
     var rangeActive by mutableStateOf(false)
-    var rangeAreaKm2 by mutableStateOf(0.0)
     var rangeClipped by mutableStateOf(false)
     var rangeComputing by mutableStateOf(false)
+    var maxAssistLevel by mutableStateOf(5)
+    var activeAssistLevel by mutableStateOf(0)
 
     var batteryPct by mutableStateOf(0)
     var batteryEffectiveWh by mutableStateOf(0.0)
@@ -102,7 +129,17 @@ class MapController(context: Context) {
             MapLibre.getInstance(appContext)
         } catch (_: Throwable) {
         }
+        store.migrateIfNeeded()
         checkStoredPack()
+    }
+
+    private fun effectivePoint(): LatLon? =
+        selectedAddress?.let { LatLon(it.lat, it.lon) } ?: location
+
+    /** True while the Map tab is on screen; start automatic downloads only when needed. */
+    fun setMapVisible(visible: Boolean) {
+        mapVisible = visible
+        if (visible) evaluateRegion()
     }
 
     private fun checkStoredPack() {
@@ -123,9 +160,12 @@ class MapController(context: Context) {
                         regionState = RegionUiState.TilesPending(m)
                     }
                 } else {
+                    meta = null
+                    graph = null
+                    styleJson = null
                     regionState = RegionUiState.Locating
                 }
-                location?.let { updateRegionForLocation(it) }
+                evaluateRegion()
                 requestRangeRecompute(force = true)
             }
         }
@@ -186,71 +226,103 @@ class MapController(context: Context) {
         val ll = LatLon(loc.latitude, loc.longitude)
         val prev = location
         if (prev != null && RangeEngine.distanceM(prev.lat, prev.lon, ll.lat, ll.lon) < 2.0) return
+        val firstFix = prev == null
         location = ll
         applyUserSource()
-        updateRegionForLocation(ll)
-        if (regionState is RegionUiState.Ready || regionState is RegionUiState.OutsideRegion) {
-            requestRangeRecompute()
-        }
-    }
-
-    private fun updateRegionForLocation(loc: LatLon) {
-        if (!storedChecked) return
-        val m = meta
-        val g = graph
-        if (m != null && g != null) {
-            if (styleJson != null && store.tilesReady) {
-                regionState = if (inside(m, loc)) RegionUiState.Ready(m) else RegionUiState.OutsideRegion(loc, m)
-            } else if (regionState !is RegionUiState.Downloading && regionState !is RegionUiState.Error) {
-                regionState = RegionUiState.TilesPending(m)
+        if (selectedAddress == null) {
+            val errCenter = lastErrorCenter
+            if (regionState is RegionUiState.Error && errCenter != null &&
+                RangeEngine.distanceM(errCenter.lat, errCenter.lon, ll.lat, ll.lon) > 1000.0
+            ) {
+                regionState = RegionUiState.Locating
             }
-        } else if (regionState !is RegionUiState.Downloading && regionState !is RegionUiState.Error) {
-            regionState = RegionUiState.NoRegion(loc.lat, loc.lon, suggestedRadiusM())
+            evaluateRegion()
+            if (regionState is RegionUiState.Ready) {
+                if (firstFix) centerOnEffective(false)
+                requestRangeRecompute()
+            }
         }
     }
 
     private fun inside(m: RegionMeta, loc: LatLon): Boolean =
         RangeEngine.distanceM(m.centerLat, m.centerLon, loc.lat, loc.lon) <= m.radiusM * 1.02
 
-    // ---- battery --------------------------------------------------------
+    // ---- automatic region management ------------------------------------
 
-    fun updateBattery(pct: Int, remainWh: Double, whPerKm: Double?, connected: Boolean, hasBms: Boolean) {
-        val effective = when {
-            remainWh > 0.5 -> remainWh
-            pct > 0 -> pct / 100.0 * DEFAULT_PACK_WH
-            else -> 0.0
+    /** Makes sure the offline pack exists and covers the current start point; downloads when needed. */
+    private fun evaluateRegion() {
+        if (!storedChecked || !mapVisible) return
+        if (regionState is RegionUiState.Downloading || tilesSetupRunning) return
+        val m = meta
+        val g = graph
+        val p = effectivePoint()
+        if (m != null && g != null) {
+            val needTiles = styleJson == null || !store.tilesReady
+            if (needTiles) {
+                if (p != null && !inside(m, p)) {
+                    if (regionState is RegionUiState.Error) return
+                    downloadRegion(p)
+                } else {
+                    if (regionState is RegionUiState.Error) return
+                    autoDownloadTiles(m)
+                }
+                return
+            }
+            if (p == null) {
+                if (regionState !is RegionUiState.Error) regionState = RegionUiState.Ready(m)
+                return
+            }
+            if (inside(m, p)) {
+                regionState = RegionUiState.Ready(m)
+                return
+            }
+            if (regionState is RegionUiState.Error) return
+            downloadRegion(p)
+            return
         }
-        val hasData = effective > 0.5 && pct > 0
-        val base = whPerKm?.takeIf { it.isFinite() && it in 2.0..30.0 } ?: DEFAULT_WH_PER_KM
-        val budget = if (hasData) effective * (1.0 - RESERVE_FRACTION) else 0.0
-        val changed = batteryHasData != hasData ||
-            abs(batteryBudgetWh - budget) > 0.2 ||
-            abs(batteryBaseWhPerKm - base) > 0.01 ||
-            batteryConnected != connected
-        batteryPct = pct.coerceIn(0, 100)
-        batteryEffectiveWh = effective
-        batteryBudgetWh = budget
-        batteryBaseWhPerKm = base
-        batteryHasData = hasData
-        batteryFromBms = hasBms && remainWh > 0.5
-        batteryConnected = connected
-        updateRangeLayerColors()
-        if (changed) requestRangeRecompute()
+        if (p == null) {
+            if (regionState !is RegionUiState.Error) regionState = RegionUiState.Locating
+            return
+        }
+        if (regionState is RegionUiState.Error) return
+        downloadRegion(p)
     }
 
-    private fun suggestedRadiusM(): Double {
-        val fullRangeKm = if (batteryHasData && batteryPct >= 5) {
-            val currentFlat = (batteryEffectiveWh * (1.0 - RESERVE_FRACTION)) / batteryBaseWhPerKm
-            (currentFlat / (batteryPct / 100.0)).coerceIn(10.0, 90.0)
-        } else {
-            38.0
+    private fun autoDownloadTiles(m: RegionMeta) {
+        if (tilesSetupRunning || regionState is RegionUiState.Downloading) return
+        tilesSetupRunning = true
+        val needStyle = styleJson == null
+        regionState = RegionUiState.Downloading(
+            if (needStyle) "Pobieram styl mapy…" else "Pobieram kafle mapy offline…", 0f,
+        )
+        if (!needStyle) {
+            tilesSetupRunning = false
+            startMapTilesDownload(m)
+            return
         }
-        return (fullRangeKm * 480.0).coerceIn(9000.0, 20000.0)
+        bg.execute {
+            try {
+                val styleText = RegionBuilder.fetchStyleJson()
+                store.saveStyleJson(styleText)
+                main.post {
+                    tilesSetupRunning = false
+                    styleJson = styleText
+                    startMapTilesDownload(m)
+                }
+            } catch (t: Throwable) {
+                val msg = t.message ?: t.javaClass.simpleName
+                main.post {
+                    tilesSetupRunning = false
+                    store.tilesReady = false
+                    val c = LatLon(m.centerLat, m.centerLon)
+                    lastErrorCenter = c
+                    regionState = RegionUiState.Error("Nie udało się pobrać stylu mapy: $msg", c)
+                }
+            }
+        }
     }
 
-    // ---- download -------------------------------------------------------
-
-    fun downloadRegion(center: LatLon) {
+    private fun downloadRegion(center: LatLon) {
         if (regionState is RegionUiState.Downloading) return
         lastErrorCenter = center
         val radius = suggestedRadiusM()
@@ -272,11 +344,14 @@ class MapController(context: Context) {
                     graph = newGraph
                     styleJson = null
                     clearRange()
+                    if (regionState is RegionUiState.Downloading) {
+                        regionState = RegionUiState.Downloading("Pobieram styl mapy…", null)
+                    }
                 }
-                val style = RegionBuilder.fetchStyleJson()
-                store.saveStyleJson(style)
+                val styleText = RegionBuilder.fetchStyleJson()
+                store.saveStyleJson(styleText)
                 main.post {
-                    styleJson = style
+                    styleJson = styleText
                     startMapTilesDownload(newMeta)
                 }
             } catch (t: Throwable) {
@@ -290,38 +365,9 @@ class MapController(context: Context) {
     }
 
     fun retry() {
-        if (regionState is RegionUiState.Downloading) return
-        val m = meta
-        val g = graph
-        if (m != null && g != null && (!store.tilesReady || regionState is RegionUiState.TilesPending)) {
-            if (styleJson == null) {
-                regionState = RegionUiState.Downloading("Pobieram styl mapy…", null)
-                bg.execute {
-                    try {
-                        val style = RegionBuilder.fetchStyleJson()
-                        store.saveStyleJson(style)
-                        main.post {
-                            styleJson = style
-                            startMapTilesDownload(m)
-                        }
-                    } catch (t: Throwable) {
-                        main.post {
-                            regionState = RegionUiState.Error(
-                                "Nie udało się pobrać stylu mapy: ${t.message ?: t.javaClass.simpleName}",
-                                LatLon(m.centerLat, m.centerLon),
-                            )
-                        }
-                    }
-                }
-            } else {
-                startMapTilesDownload(m)
-            }
-        } else {
-            val c = lastErrorCenter ?: location
-            if (c != null) downloadRegion(c) else {
-                regionState = RegionUiState.Error("Brak lokalizacji do pobrania regionu", null)
-            }
-        }
+        if (regionState is RegionUiState.Downloading || tilesSetupRunning) return
+        regionState = RegionUiState.Locating
+        evaluateRegion()
     }
 
     private fun startMapTilesDownload(m: RegionMeta) {
@@ -352,12 +398,8 @@ class MapController(context: Context) {
                 main.post {
                     store.tilesReady = true
                     packVersion++
-                    val loc = location
-                    regionState = if (loc != null && !inside(m, loc)) {
-                        RegionUiState.OutsideRegion(loc, m)
-                    } else {
-                        RegionUiState.Ready(m)
-                    }
+                    regionState = RegionUiState.Ready(m)
+                    evaluateRegion()
                     requestRangeRecompute(force = true)
                 }
             },
@@ -372,66 +414,245 @@ class MapController(context: Context) {
         )
     }
 
-    // ---- range computation ---------------------------------------------
+    // ---- address search / selection -------------------------------------
+
+    fun searchAddress(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val gen = ++addressSearchGen
+        addressSearching = true
+        addressError = null
+        addressResults = null
+        searchExec.execute {
+            try {
+                val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=pl&q=" +
+                    URLEncoder.encode(q, "UTF-8")
+                val text = httpGetText(url)
+                val arr = org.json.JSONArray(text)
+                val list = ArrayList<GeocodeResult>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val lat = o.optString("lat").toDoubleOrNull() ?: continue
+                    val lon = o.optString("lon").toDoubleOrNull() ?: continue
+                    val name = o.optString("display_name").ifBlank { q }
+                    list.add(GeocodeResult(name, lat, lon))
+                }
+                main.post {
+                    if (gen != addressSearchGen) return@post
+                    addressSearching = false
+                    addressResults = list
+                    if (list.isEmpty()) addressError = "Nie znaleziono adresu"
+                }
+            } catch (t: Throwable) {
+                main.post {
+                    if (gen != addressSearchGen) return@post
+                    addressSearching = false
+                    addressError = "Nie udało się wyszukać adresu (wymaga internetu): ${t.message ?: t.javaClass.simpleName}"
+                    addressResults = null
+                }
+            }
+        }
+    }
+
+    fun dismissAddressResults() {
+        addressSearchGen++
+        addressSearching = false
+        addressResults = null
+        addressError = null
+    }
+
+    fun selectAddress(result: GeocodeResult) {
+        selectedAddress = result
+        addressResults = null
+        addressError = null
+        applyAddressSource()
+        if (regionState is RegionUiState.Error) regionState = RegionUiState.Locating
+        evaluateRegion()
+        requestRangeRecompute(force = true)
+        if (regionState is RegionUiState.Ready) centerOnEffective(true)
+    }
+
+    fun clearAddress() {
+        if (selectedAddress == null) {
+            goToMyLocation()
+            return
+        }
+        selectedAddress = null
+        addressResults = null
+        addressError = null
+        applyAddressSource()
+        if (regionState is RegionUiState.Error) regionState = RegionUiState.Locating
+        evaluateRegion()
+        requestRangeRecompute(force = true)
+        if (regionState is RegionUiState.Ready) centerOnEffective(true)
+    }
+
+    fun goToMyLocation() {
+        val hadAddress = selectedAddress != null
+        if (hadAddress) {
+            selectedAddress = null
+            addressResults = null
+            addressError = null
+            applyAddressSource()
+            if (regionState is RegionUiState.Error) regionState = RegionUiState.Locating
+            requestRangeRecompute(force = true)
+        }
+        val loc = location
+        if (loc == null) {
+            startLocation()
+            return
+        }
+        evaluateRegion()
+        if (regionState is RegionUiState.Ready) centerOnEffective(true)
+    }
+
+    // ---- battery / assist -----------------------------------------------
+
+    fun updateBattery(pct: Int, remainWh: Double, whPerKm: Double?, connected: Boolean, hasBms: Boolean) {
+        val effective = when {
+            remainWh > 0.5 -> remainWh
+            pct > 0 -> pct / 100.0 * DEFAULT_PACK_WH
+            else -> 0.0
+        }
+        val hasData = effective > 0.5 && pct > 0
+        val base = whPerKm?.takeIf { it.isFinite() && it in 2.0..30.0 } ?: DEFAULT_WH_PER_KM
+        val budget = if (hasData) effective * (1.0 - RESERVE_FRACTION) else 0.0
+        val changed = batteryHasData != hasData ||
+            abs(batteryBudgetWh - budget) > 0.2 ||
+            abs(batteryBaseWhPerKm - base) > 0.01 ||
+            batteryConnected != connected
+        batteryPct = pct.coerceIn(0, 100)
+        batteryEffectiveWh = effective
+        batteryBudgetWh = budget
+        batteryBaseWhPerKm = base
+        batteryHasData = hasData
+        batteryFromBms = hasBms && remainWh > 0.5
+        batteryConnected = connected
+        if (changed) requestRangeRecompute()
+    }
+
+    fun updateAssist(hasPas: Boolean, pasIndex: Int, pasNum: Int) {
+        val levels = (BafangProtocol.pasTable(pasNum).size - 2).coerceIn(1, 5)
+        val active = if (hasPas && pasIndex >= 2) (pasIndex - 1).coerceIn(1, levels) else 0
+        val levelsChanged = levels != maxAssistLevel
+        maxAssistLevel = levels
+        activeAssistLevel = active
+        if (levelsChanged) {
+            requestRangeRecompute(force = true)
+        }
+        applyRangeSources()
+        updateRangeLayerStyles()
+    }
+
+    private fun suggestedRadiusM(): Double {
+        val fullRangeKm = if (batteryHasData && batteryPct >= 5) {
+            val currentFlat = (batteryEffectiveWh * (1.0 - RESERVE_FRACTION)) / batteryBaseWhPerKm
+            (currentFlat / (batteryPct / 100.0)).coerceIn(10.0, 90.0)
+        } else {
+            38.0
+        }
+        return (fullRangeKm * 480.0).coerceIn(9000.0, 20000.0)
+    }
+
+    // ---- multi-level range computation ----------------------------------
 
     private fun clearRange() {
         rangeGeneration++
-        rangeGeoJson = null
+        rangePending = false
+        levelRanges = emptyList()
+        for (i in levelBandGeoJson.indices) {
+            levelBandGeoJson[i] = null
+            levelOutlineGeoJson[i] = null
+        }
         rangeActive = false
-        rangeAreaKm2 = 0.0
         rangeClipped = false
         rangeComputing = false
         lastQueuedBudget = Double.NaN
         lastQueuedBase = Double.NaN
         lastQueuedLoc = null
-        applyRangeSource()
+        applyRangeSources()
+        updateRangeLayerStyles()
     }
 
     private fun requestRangeRecompute(force: Boolean = false) {
         val g = graph
         val m = meta
-        val loc = location
-        if (g == null || m == null || loc == null || !inside(m, loc) || !batteryHasData || batteryBudgetWh <= 1.0) {
-            if (rangeGeoJson != null || rangeActive || rangeComputing) clearRange()
+        val p = effectivePoint()
+        if (g == null || m == null || p == null || !inside(m, p) || !batteryHasData || batteryBudgetWh <= 1.0) {
+            if (levelRanges.isNotEmpty() || rangeActive || rangeComputing) clearRange()
             return
         }
         val budgetQ = Math.round(batteryBudgetWh).toDouble()
         val baseQ = Math.round(batteryBaseWhPerKm * 20.0) / 20.0
-        if (!force && !lastQueuedBudget.isNaN() &&
-            budgetQ == lastQueuedBudget && baseQ == lastQueuedBase &&
-            lastQueuedLoc != null && RangeEngine.distanceM(lastQueuedLoc!!.lat, lastQueuedLoc!!.lon, loc.lat, loc.lon) < 15.0
-        ) {
-            return
-        }
+        val moved = lastQueuedLoc == null ||
+            RangeEngine.distanceM(lastQueuedLoc!!.lat, lastQueuedLoc!!.lon, p.lat, p.lon) >= 15.0
+        if (!force && budgetQ == lastQueuedBudget && baseQ == lastQueuedBase && !moved) return
         lastQueuedBudget = budgetQ
         lastQueuedBase = baseQ
-        lastQueuedLoc = loc
-        val gen = ++rangeGeneration
-        val budget = batteryBudgetWh
-        val base = batteryBaseWhPerKm
+        lastQueuedLoc = p
+        if (rangeRunning) {
+            rangePending = true
+            return
+        }
+        startRangeJob(g, m, p, batteryBudgetWh, batteryBaseWhPerKm, maxAssistLevel)
+    }
+
+    private fun startRangeJob(
+        g: RoadGraph,
+        m: RegionMeta,
+        p: LatLon,
+        budget: Double,
+        base: Double,
+        levels: Int,
+    ) {
+        rangeRunning = true
         rangeComputing = true
+        val gen = ++rangeGeneration
+        val factors = DoubleArray(levels) { assistFactor(it + 1) }
         rangeExec.execute {
-            val result = try {
-                RangeEngine.compute(g, m, loc.lat, loc.lon, budget, base, CLIMB_WH_PER_M)
+            val raw = try {
+                RangeEngine.computeLevels(
+                    g, m, p.lat, p.lon, budget, base, CLIMB_WH_PER_M, factors,
+                )
             } catch (_: Throwable) {
-                null
+                emptyList()
             }
+            val results = raw.map { r ->
+                LevelRangeUi(
+                    level = r.level,
+                    areaKm2 = r.reachableAreaKm2,
+                    clipped = r.clipped,
+                    bandGeoJson = r.bandGeoJson,
+                    outlineGeoJson = r.reachableGeoJson,
+                    whPerKm = base * assistFactor(r.level),
+                )
+            }
+            val clippedAny = raw.any { it.clipped }
+            val activeAny = raw.any { it.bandGeoJson != null }
             main.post {
-                if (gen != rangeGeneration) return@post
-                rangeComputing = false
-                if (result == null) {
-                    rangeGeoJson = null
-                    rangeActive = false
-                    rangeAreaKm2 = 0.0
-                    rangeClipped = false
-                } else {
-                    rangeGeoJson = result.geoJson
-                    rangeActive = result.geoJson != null
-                    rangeAreaKm2 = result.areaKm2
-                    rangeClipped = result.clipped
+                rangeRunning = false
+                if (gen == rangeGeneration) {
+                    levelRanges = results
+                    for (i in levelBandGeoJson.indices) {
+                        levelBandGeoJson[i] = null
+                        levelOutlineGeoJson[i] = null
+                    }
+                    for (r in results) {
+                        if (r.level in 1..5) {
+                            levelBandGeoJson[r.level] = r.bandGeoJson
+                            levelOutlineGeoJson[r.level] = r.outlineGeoJson
+                        }
+                    }
+                    rangeClipped = clippedAny
+                    rangeActive = activeAny
+                    rangeComputing = false
+                    applyRangeSources()
+                    updateRangeLayerStyles()
                 }
-                applyRangeSource()
-                updateRangeLayerColors()
+                if (rangePending) {
+                    rangePending = false
+                    requestRangeRecompute(force = true)
+                }
             }
         }
     }
@@ -461,12 +682,14 @@ class MapController(context: Context) {
                     if (gen != mapGeneration || map !== m) return
                     try {
                         onStyleLoaded(st)
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "style setup failed", t)
                         styleReady = false
                     }
                 }
             })
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.e(TAG, "map style load failed", t)
             styleReady = false
         }
     }
@@ -474,50 +697,71 @@ class MapController(context: Context) {
     private fun onStyleLoaded(st: Style) {
         style = st
         styleReady = true
-        st.addSource(GeoJsonSource("range-source", EMPTY_FC))
-        st.addSource(GeoJsonSource("user-source", EMPTY_FC))
-        val color = rangeColor(batteryPct)
-        st.addLayer(
-            FillLayer("range-fill", "range-source").withProperties(
-                fillColor(color),
-                fillOpacity(0.30f),
-                fillOutlineColor(color),
-            ),
-        )
-        st.addLayer(
-            LineLayer("range-outline", "range-source").withProperties(
-                lineColor(color),
-                lineWidth(2.4f),
-                lineOpacity(0.95f),
-            ),
-        )
-        st.addLayer(
-            CircleLayer("user-dot", "user-source").withProperties(
-                circleRadius(7f),
-                circleColor("#FFFFFF"),
-                circleStrokeWidth(2.5f),
-                circleStrokeColor("#071326"),
-            ),
-        )
-        applyRangeSource()
-        applyUserSource()
-        updateRangeLayerColors()
-        if (!didCenter) {
-            didCenter = true
-            val target = centerTarget()
-            if (target != null) {
-                map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.first, target.second), target.third))
+        for (lvl in 1..5) {
+            try {
+                val color = levelColorHex(lvl, maxAssistLevel)
+                val fillSrc = "range-src-$lvl"
+                val outlineSrc = "range-outline-src-$lvl"
+                st.addSource(GeoJsonSource(fillSrc, EMPTY_FC))
+                st.addLayer(
+                    FillLayer("range-fill-$lvl", fillSrc).withProperties(
+                        fillColor(color),
+                        fillOpacity(0.34f),
+                    ),
+                )
+                st.addSource(GeoJsonSource(outlineSrc, EMPTY_FC))
+                st.addLayer(
+                    LineLayer("range-line-$lvl", outlineSrc).withProperties(
+                        lineColor(color),
+                        lineWidth(1.8f),
+                        lineOpacity(0.9f),
+                    ),
+                )
+            } catch (t: Throwable) {
+                Log.e(TAG, "adding range layers $lvl failed", t)
             }
         }
-    }
-
-    private fun centerTarget(): Triple<Double, Double, Double>? {
-        val loc = location
-        val m = meta
-        if (m != null && loc != null && inside(m, loc)) return Triple(loc.lat, loc.lon, 11.0)
-        if (m != null) return Triple(m.centerLat, m.centerLon, 10.0)
-        if (loc != null) return Triple(loc.lat, loc.lon, 11.0)
-        return null
+        try {
+            st.addSource(GeoJsonSource("address-source", EMPTY_FC))
+            st.addLayer(
+                CircleLayer("address-dot", "address-source").withProperties(
+                    circleRadius(8.5f),
+                    circleColor("#FFD166"),
+                    circleStrokeWidth(2.5f),
+                    circleStrokeColor("#071326"),
+                ),
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "adding address layer failed", t)
+        }
+        try {
+            st.addSource(GeoJsonSource("user-source", EMPTY_FC))
+            st.addLayer(
+                CircleLayer("user-halo", "user-source").withProperties(
+                    circleRadius(14f),
+                    circleColor("#2EA8FF"),
+                    circleOpacity(0.22f),
+                ),
+            )
+            st.addLayer(
+                CircleLayer("user-dot", "user-source").withProperties(
+                    circleRadius(7.5f),
+                    circleColor("#FFFFFF"),
+                    circleStrokeWidth(2.5f),
+                    circleStrokeColor("#0B1D30"),
+                ),
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "adding user layer failed", t)
+        }
+        applyRangeSources()
+        applyAddressSource()
+        applyUserSource()
+        updateRangeLayerStyles()
+        if (!didCenter) {
+            didCenter = true
+            centerOnEffective(false)
+        }
     }
 
     fun onMapDestroyed() {
@@ -529,66 +773,153 @@ class MapController(context: Context) {
     }
 
     fun centerMap() {
-        val loc = location
-        val m = meta
-        val target = if (loc != null && (m == null || inside(m, loc))) {
-            LatLng(loc.lat, loc.lon)
-        } else if (m != null) {
-            LatLng(m.centerLat, m.centerLon)
-        } else {
-            null
-        } ?: return
-        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(target, 11.5), 600)
+        centerOnEffective(true)
     }
 
-    private fun applyRangeSource() {
+    private fun centerOnEffective(animate: Boolean) {
+        val m = map ?: return
+        val p = effectivePoint()
+        val metaNow = meta
+        val target: LatLon
+        val zoom: Double
+        if (p != null && (metaNow == null || inside(metaNow, p))) {
+            target = p
+            zoom = if (selectedAddress != null) 13.0 else 12.0
+        } else if (metaNow != null) {
+            target = LatLon(metaNow.centerLat, metaNow.centerLon)
+            zoom = 10.0
+        } else {
+            return
+        }
+        val update = CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), zoom)
+        try {
+            if (animate) m.animateCamera(update, 600) else m.moveCamera(update)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun applyRangeSources() {
         if (!styleReady) return
-        val src = style?.getSource("range-source") as? GeoJsonSource ?: return
-        src.setGeoJson(rangeGeoJson ?: EMPTY_FC)
+        val st = style ?: return
+        for (lvl in 1..5) {
+            val available = lvl <= maxAssistLevel
+            val bandSrc = st.getSource("range-src-$lvl") as? GeoJsonSource
+            try {
+                bandSrc?.setGeoJson(if (available) levelBandGeoJson[lvl] ?: EMPTY_FC else EMPTY_FC)
+            } catch (_: Throwable) {
+            }
+            val lineSrc = st.getSource("range-outline-src-$lvl") as? GeoJsonSource
+            try {
+                lineSrc?.setGeoJson(if (available) levelOutlineGeoJson[lvl] ?: EMPTY_FC else EMPTY_FC)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun applyAddressSource() {
+        if (!styleReady) return
+        val src = style?.getSource("address-source") as? GeoJsonSource ?: return
+        val a = selectedAddress
+        val json = if (a == null) {
+            EMPTY_FC
+        } else {
+            pointGeoJson(a.lat, a.lon)
+        }
+        try {
+            src.setGeoJson(json)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun applyUserSource() {
         if (!styleReady) return
         val loc = location ?: return
         val src = style?.getSource("user-source") as? GeoJsonSource ?: return
-        val json = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":[${loc.lon},${loc.lat}]}}]}"
-        src.setGeoJson(json)
+        try {
+            src.setGeoJson(pointGeoJson(loc.lat, loc.lon))
+        } catch (_: Throwable) {
+        }
     }
 
-    private fun rangeColor(pct: Int): String = when {
-        pct <= 15 -> "#FF6B6B"
-        pct <= 35 -> "#FFC857"
-        else -> "#2ED3B7"
-    }
+    private fun pointGeoJson(lat: Double, lon: Double): String =
+        "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":[$lon,$lat]}}]}"
 
-    private fun updateRangeLayerColors() {
+    private fun updateRangeLayerStyles() {
         if (!styleReady) return
-        val color = rangeColor(batteryPct)
-        (style?.getLayer("range-fill") as? FillLayer)?.setProperties(
-            fillColor(color),
-            fillOpacity(0.30f),
-            fillOutlineColor(color),
-        )
-        (style?.getLayer("range-outline") as? LineLayer)?.setProperties(
-            lineColor(color),
-            lineWidth(2.4f),
-            lineOpacity(0.95f),
-        )
+        val st = style ?: return
+        val active = activeAssistLevel
+        for (lvl in 1..5) {
+            val color = levelColorHex(lvl, maxAssistLevel)
+            val isActive = lvl == active
+            val available = lvl <= maxAssistLevel
+            val fillOpacity = when {
+                !available -> 0f
+                isActive -> 0.58f
+                active == 0 -> 0.40f
+                else -> 0.30f
+            }
+            try {
+                (st.getLayer("range-fill-$lvl") as? FillLayer)?.setProperties(
+                    fillColor(color),
+                    fillOpacity(fillOpacity),
+                )
+                (st.getLayer("range-line-$lvl") as? LineLayer)?.setProperties(
+                    lineColor(color),
+                    lineWidth(if (isActive) 4.5f else 1.8f),
+                    lineOpacity(if (!available) 0f else if (isActive) 1.0f else 0.9f),
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun httpGetText(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", "InSyncRower/2.11 (https://github.com/Ironship/insync-rower)")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = conn.responseCode
+            if (code != 200) throw java.io.IOException("HTTP $code")
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun dispose() {
         stopLocation()
+        addressSearchGen++
         main.removeCallbacksAndMessages(null)
         bg.shutdownNow()
         rangeExec.shutdownNow()
+        searchExec.shutdownNow()
     }
 
     companion object {
+        private const val TAG = "InSyncMap"
         const val RESERVE_FRACTION = 0.10
         const val DEFAULT_WH_PER_KM = 9.0
         const val DEFAULT_PACK_WH = 420.0
         const val CLIMB_WH_PER_M = 100.0 * 9.81 / 3600.0 / 0.72
         private const val EMPTY_FC = "{\"type\":\"FeatureCollection\",\"features\":[]}"
+
+        // relative battery consumption per assist level (level 1 = green / longest range)
+        private val ASSIST_FACTORS = doubleArrayOf(0.0, 0.55, 0.72, 0.92, 1.18, 1.50)
+
+        fun assistFactor(level: Int): Double = ASSIST_FACTORS[level.coerceIn(1, 5)]
+
+        private val LEVEL_COLORS = arrayOf("#2ECC71", "#B8E22E", "#FFD93D", "#FF9F1C", "#FF4D4D")
+
+        fun levelColorHex(level: Int, maxLevel: Int = 5): String {
+            val max = maxLevel.coerceIn(1, 5)
+            val lvl = level.coerceIn(1, max)
+            if (max == 1) return LEVEL_COLORS[0]
+            val stop = Math.round((lvl - 1).toDouble() * 4.0 / (max - 1).toDouble()).toInt().coerceIn(0, 4)
+            return LEVEL_COLORS[stop]
+        }
 
         fun hasLocationPermission(context: Context): Boolean {
             val fine = ContextCompat.checkSelfPermission(

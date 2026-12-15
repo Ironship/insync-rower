@@ -110,16 +110,21 @@ class OfflineMapManager(private val context: Context) {
                 fun handleStatus(status: OfflineRegionStatus) {
                     if (finished) return
                     lastProgressAt = System.currentTimeMillis()
-                    if (status.isComplete) {
+                    val required = status.requiredResourceCount
+                    val completed = status.completedResourceCount
+                    val precise = status.isRequiredResourceCountPrecise
+                    // MapLibre's isComplete is true for required==0 too, so require a real count.
+                    val complete = required > 0 && completed >= required &&
+                        (precise || status.downloadState == OfflineRegion.STATE_INACTIVE)
+                    if (complete) {
                         finished = true
+                        try { region.setDownloadState(OfflineRegion.STATE_INACTIVE) } catch (_: Throwable) {}
                         onProgress(1f)
                         onDone()
                         return
                     }
-                    val required = status.requiredResourceCount
-                    val precise = status.isRequiredResourceCountPrecise
                     val progress = if (required > 0 && precise) {
-                        (status.completedResourceCount.toFloat() / required.toFloat()).coerceIn(0f, 1f)
+                        (completed.toFloat() / required.toFloat()).coerceIn(0f, 1f)
                     } else {
                         null
                     }
@@ -134,8 +139,9 @@ class OfflineMapManager(private val context: Context) {
                     override fun onError(error: OfflineRegionError) {
                         errorCount++
                         lastError = "błąd kafli: ${error.reason} ${error.message}".trim()
-                        if (errorCount > 80 && !finished) {
+                        if (errorCount > 200 && !finished) {
                             finished = true
+                            try { region.setDownloadState(OfflineRegion.STATE_INACTIVE) } catch (_: Throwable) {}
                             onError(lastError)
                         }
                     }
@@ -143,6 +149,7 @@ class OfflineMapManager(private val context: Context) {
                     override fun mapboxTileCountLimitExceeded(limit: Long) {
                         if (!finished) {
                             finished = true
+                            try { region.setDownloadState(OfflineRegion.STATE_INACTIVE) } catch (_: Throwable) {}
                             onError("przekroczono limit kafli offline ($limit)")
                         }
                     }

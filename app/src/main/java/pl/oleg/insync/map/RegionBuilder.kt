@@ -32,6 +32,15 @@ class MapStore(context: android.content.Context) {
         get() = prefs.getBoolean("tiles_ready", false)
         set(value) { prefs.edit().putBoolean("tiles_ready", value).apply() }
 
+    /** Older builds could mark the tile pack complete prematurely; make them re-check once. */
+    fun migrateIfNeeded() {
+        val version = prefs.getInt("schema_version", 0)
+        if (version < 2) {
+            prefs.edit().putBoolean("tiles_ready", false).putInt("schema_version", 2).apply()
+            styleFile.delete()
+        }
+    }
+
     fun loadMeta(): RegionMeta? {
         val f = metaFile
         if (!f.isFile) return null
@@ -222,7 +231,7 @@ object RegionBuilder {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 30000
-            setRequestProperty("User-Agent", "InSyncRower/2.9 (offline map)")
+            setRequestProperty("User-Agent", "InSyncRower/2.11 (offline map)")
         }
         try {
             val code = conn.responseCode
@@ -267,7 +276,7 @@ object RegionBuilder {
                 conn.readTimeout = 150000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                conn.setRequestProperty("User-Agent", "InSyncRower/2.9 (offline map)")
+                conn.setRequestProperty("User-Agent", "InSyncRower/2.11 (offline map)")
                 val body = "data=" + URLEncoder.encode(query, "UTF-8")
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
@@ -530,7 +539,7 @@ object RegionBuilder {
             try {
                 conn.connectTimeout = 15000
                 conn.readTimeout = 30000
-                conn.setRequestProperty("User-Agent", "InSyncRower/2.9 (offline map)")
+                conn.setRequestProperty("User-Agent", "InSyncRower/2.11 (offline map)")
                 val code = conn.responseCode
                 if (code != 200) throw IOException("HTTP $code")
                 return conn.inputStream.use { it.readBytes() }

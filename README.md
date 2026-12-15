@@ -44,22 +44,34 @@ rozpoznany poziom PAS — samo połączenie nie ustawia wspomagania na 0 ani 3.
 
 ## Mapa zasięgu offline
 
-Dolna nawigacja ma zakładkę **Mapa**. Pokazuje ona zasięg roweru jako obszar
-osiągalny po drogach z uwzględnieniem wysokości terenu; obszar kurczy się wraz
-ze spadkiem baterii (BMS lub procent z kontrolera), a jego kolor zmienia się
-przy niskim stanie baterii (turkusowy → żółty → czerwony).
+Dolna nawigacja ma zakładkę **Mapa**. Pokazuje ona pozycję użytkownika (kropka z
+poświatą), wpisany adres startowy oraz zasięg roweru jako obszar osiągalny po
+drogach z uwzględnieniem wysokości terenu. Zasięg jest dzielony na strefy według
+poziomu wspomagania: najdłuższa strefa (poziom 1) ma zielony obrys, kolejne
+zmieniają kolor przez limonkowy, żółty i pomarańczowy aż po czerwony obrys
+poziomu 5. Aktywny poziom wspomagania z kokpitu jest wyróżniony grubszym
+obrysem i mocniejszym wypełnieniem; strefy kurczą się wraz ze spadkiem baterii
+(BMS lub procent z kontrolera).
 
-Mapa i routing są offline. Przy pierwszym wejściu w zakładkę (po zezwoleniu na
-lokalizację) aplikacja pobiera jednorazowo region w promieniu ok. 9–20 km wokół
-bieżącej lokalizacji (zależnie od szacowanego zasięgu): drogi z OpenStreetMap,
-wysokości z AWS Terrain Tiles (Terrarium), kafle wektorowe OpenFreeMap oraz styl
-MapLibre. Potem mapa, pozycja GPS i przeliczanie zasięgu działają bez internetu.
-Po wyjechaniu poza pobrany region zakładka zaproponuje pobranie nowego.
+Mapa i routing są offline. Region w promieniu ok. 9–20 km wokół potrzebnego
+miejsca (zależnie od szacowanego zasięgu) pobiera się automatycznie, gdy mapa
+jest potrzebna: drogi z OpenStreetMap (Overpass), wysokości z AWS Terrain Tiles
+(Terrarium), kafle wektorowe OpenFreeMap oraz styl MapLibre. Gdy wybierzesz inny
+punkt startowy (GPS lub adres) albo wyjedziesz poza pobrany region, aplikacja
+sama dociągnie nowy region. Po pobraniu mapa, pozycja GPS i przeliczanie zasięgu
+działają bez internetu; przycisk ponowienia pojawia się tylko po błędzie pobierania.
+
+U góry zakładki można wpisać adres (wyszukiwanie przez Nominatim / OpenStreetMap,
+wymaga internetu) i wybrać go jako punkt startowy — mapa pobierze region wokół
+niego i policzy zasięg od tego miejsca. Przycisk „Wróć do GPS” przełącza z
+powrotem na bieżącą lokalizację.
 
 Model energii: wyuczone z jazdy `Wh/km` (albo 9 Wh/km, dopóki brak danych) plus
 koszt podjazdów ok. 38 Wh na 100 m (masa rowerzysty z rowerem ok. 100 kg,
-sprawność 0,72, bez rekuperacji) i rezerwa 10% energii. Obszar liczony jest jako
-Dijkstra po grafie dróg z limitem energii i poligon osiągalnego obszaru.
+sprawność 0,72, bez rekuperacji) i rezerwa 10% energii. Poziomy wspomagania mają
+przybliżone mnożniki zużycia 0,55 / 0,72 / 0,92 / 1,18 / 1,50 względem modelu
+bazowego. Obszar liczony jest jako Dijkstra po grafie dróg z limitem energii, a
+poligony stref powstają z maski osiągalnych dróg.
 
 ## Rower: Bafang CAN przez mostek PairLink
 
