@@ -13,7 +13,7 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v2.8** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
+| aplikacja Android | **v2.9** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
 | łączenie + handshake szyfrowania | **potwierdzone na żywo** |
 | kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
@@ -41,6 +41,25 @@ Poziomy wspomagania na telefonie można przewijać poziomo na wąskim ekranie.
 Poziom wspomagania jest odczytywany z telemetrii `0x3206`, a liczba poziomów
 z `0x320c` (do tego odczytu przyjmujemy 5 dla InPocket). Sterowanie czeka na
 rozpoznany poziom PAS — samo połączenie nie ustawia wspomagania na 0 ani 3.
+
+## Mapa zasięgu offline
+
+Dolna nawigacja ma zakładkę **Mapa**. Pokazuje ona zasięg roweru jako obszar
+osiągalny po drogach z uwzględnieniem wysokości terenu; obszar kurczy się wraz
+ze spadkiem baterii (BMS lub procent z kontrolera), a jego kolor zmienia się
+przy niskim stanie baterii (turkusowy → żółty → czerwony).
+
+Mapa i routing są offline. Przy pierwszym wejściu w zakładkę (po zezwoleniu na
+lokalizację) aplikacja pobiera jednorazowo region w promieniu ok. 9–20 km wokół
+bieżącej lokalizacji (zależnie od szacowanego zasięgu): drogi z OpenStreetMap,
+wysokości z AWS Terrain Tiles (Terrarium), kafle wektorowe OpenFreeMap oraz styl
+MapLibre. Potem mapa, pozycja GPS i przeliczanie zasięgu działają bez internetu.
+Po wyjechaniu poza pobrany region zakładka zaproponuje pobranie nowego.
+
+Model energii: wyuczone z jazdy `Wh/km` (albo 9 Wh/km, dopóki brak danych) plus
+koszt podjazdów ok. 38 Wh na 100 m (masa rowerzysty z rowerem ok. 100 kg,
+sprawność 0,72, bez rekuperacji) i rezerwa 10% energii. Obszar liczony jest jako
+Dijkstra po grafie dróg z limitem energii i poligon osiągalnego obszaru.
 
 ## Rower: Bafang CAN przez mostek PairLink
 

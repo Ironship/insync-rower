@@ -35,6 +35,8 @@ class UiState {
     var rangeAdaptive by mutableStateOf("")
 
     var hasBms by mutableStateOf(false)
+    var remainWh by mutableStateOf(0.0)
+    var whPerKm by mutableStateOf<Double?>(null)
     var soh by mutableStateOf(0)
     var cycles by mutableStateOf(0)
     var tempC by mutableStateOf(0)

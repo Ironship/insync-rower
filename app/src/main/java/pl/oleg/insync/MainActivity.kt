@@ -25,8 +25,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import pl.oleg.insync.ui.AppRoot
 import pl.oleg.insync.ui.CockpitActions
-import pl.oleg.insync.ui.CockpitScreen
 import pl.oleg.insync.ui.InsyncTheme
 
 /**
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
         val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         adapter = bm.adapter
 
-        setContent { InsyncTheme { CockpitScreen(state, this) } }
+        setContent { InsyncTheme { AppRoot(state, this) } }
 
         setStatus(BikeConnection.State.DISCONNECTED)
         state.showBatteryButton = !isIgnoringBatteryOptimizations()
@@ -339,6 +339,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
             state.hasPas = t.pasIndex >= 0
             if (state.hasPas) state.pasIndex = t.pasIndex
             val range = service?.range
+            state.whPerKm = range?.whPerKm
             if (t.hasLive) {
                 state.hasLive = true
                 state.speedKmh = t.speedKmh
@@ -355,6 +356,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
             }
             if (t.hasBms) {
                 state.hasBms = true
+                state.remainWh = t.remainWh
                 state.soh = t.bmsSoh
                 state.cycles = t.bmsCycles
                 state.tempC = t.bmsTempC
