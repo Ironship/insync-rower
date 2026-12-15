@@ -102,6 +102,7 @@ class MapController(context: Context) {
     private var addressSearchGen = 0
 
     var regionState by mutableStateOf<RegionUiState>(RegionUiState.Checking)
+    var mapPackReady by mutableStateOf(false)
     var location by mutableStateOf<LatLon?>(null)
     var selectedAddress by mutableStateOf<GeocodeResult?>(null)
     var addressResults by mutableStateOf<List<GeocodeResult>?>(null)
@@ -155,6 +156,7 @@ class MapController(context: Context) {
                     styleJson = s
                     if (s != null && store.tilesReady) {
                         packVersion++
+                        mapPackReady = true
                         regionState = RegionUiState.Ready(m)
                     } else {
                         regionState = RegionUiState.TilesPending(m)
@@ -190,16 +192,20 @@ class MapController(context: Context) {
                 if (last != null && (best == null || last.time > best.time)) best = last
             } catch (_: Throwable) {
             }
-            if (enabled) {
-                try {
-                    locationManager.requestLocationUpdates(
-                        provider, 1500L, 3f, locationListener, Looper.getMainLooper(),
-                    )
-                } catch (_: Throwable) {
-                }
-            }
+            if (enabled) requestUpdatesFor(provider)
         }
         if (best != null) onLocation(best)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestUpdatesFor(provider: String) {
+        if (!hasLocationPermission(appContext)) return
+        try {
+            locationManager.requestLocationUpdates(
+                provider, 1500L, 3f, locationListener, Looper.getMainLooper(),
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     fun stopLocation() {
@@ -216,7 +222,9 @@ class MapController(context: Context) {
             this@MapController.onLocation(location)
         }
 
-        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderEnabled(provider: String) {
+            if (locationStarted) requestUpdatesFor(provider)
+        }
         override fun onProviderDisabled(provider: String) {}
         @Deprecated("Deprecated in Java")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
@@ -398,6 +406,7 @@ class MapController(context: Context) {
                 main.post {
                     store.tilesReady = true
                     packVersion++
+                    mapPackReady = true
                     regionState = RegionUiState.Ready(m)
                     evaluateRegion()
                     requestRangeRecompute(force = true)
@@ -508,10 +517,18 @@ class MapController(context: Context) {
 
     // ---- battery / assist -----------------------------------------------
 
-    fun updateBattery(pct: Int, remainWh: Double, whPerKm: Double?, connected: Boolean, hasBms: Boolean) {
+    fun updateBattery(
+        pct: Int,
+        remainWh: Double,
+        whPerKm: Double?,
+        connected: Boolean,
+        hasBms: Boolean,
+        fullAh: Double = 0.0,
+    ) {
+        val packWh = if (fullAh in 5.0..30.0) fullAh * NOMINAL_VOLTAGE else DEFAULT_PACK_WH
         val effective = when {
             remainWh > 0.5 -> remainWh
-            pct > 0 -> pct / 100.0 * DEFAULT_PACK_WH
+            pct > 0 -> pct / 100.0 * packWh
             else -> 0.0
         }
         val hasData = effective > 0.5 && pct > 0
@@ -585,7 +602,7 @@ class MapController(context: Context) {
         val budgetQ = Math.round(batteryBudgetWh).toDouble()
         val baseQ = Math.round(batteryBaseWhPerKm * 20.0) / 20.0
         val moved = lastQueuedLoc == null ||
-            RangeEngine.distanceM(lastQueuedLoc!!.lat, lastQueuedLoc!!.lon, p.lat, p.lon) >= 15.0
+            RangeEngine.distanceM(lastQueuedLoc!!.lat, lastQueuedLoc!!.lon, p.lat, p.lon) >= 40.0
         if (!force && budgetQ == lastQueuedBudget && baseQ == lastQueuedBase && !moved) return
         lastQueuedBudget = budgetQ
         lastQueuedBase = baseQ
@@ -691,6 +708,11 @@ class MapController(context: Context) {
         } catch (t: Throwable) {
             Log.e(TAG, "map style load failed", t)
             styleReady = false
+            // Uszkodzony zapisany styl nie może wiecznie blokować mapy: odrzuć go
+            // i pozwól automatycznemu pobraniu podmienić go na świeży.
+            styleJson = null
+            store.tilesReady = false
+            evaluateRegion()
         }
     }
 
@@ -902,7 +924,12 @@ class MapController(context: Context) {
         private const val TAG = "InSyncMap"
         const val RESERVE_FRACTION = 0.10
         const val DEFAULT_WH_PER_KM = 9.0
-        const val DEFAULT_PACK_WH = 420.0
+
+        // 10S5P: nominalnie 36 V (3,6 V/ogniwo). Gdy BMS nie raportuje energii,
+        // procent z kontrolera przeliczamy na wyuczoną pojemność pakietu (fullAh);
+        // bez niej przyjmujemy projektowe 10 Ah x 36 V.
+        const val NOMINAL_VOLTAGE = 36.0
+        const val DEFAULT_PACK_WH = 360.0
         const val CLIMB_WH_PER_M = 100.0 * 9.81 / 3600.0 / 0.72
         private const val EMPTY_FC = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 

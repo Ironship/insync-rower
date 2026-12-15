@@ -99,15 +99,16 @@ fun MapScreen(s: UiState, controller: MapController) {
             controller.stopLocation()
         }
     }
-    LaunchedEffect(s.connected, s.hasBattery, s.hasBms, s.batteryPct, s.remainWh, s.whPerKm) {
-        controller.updateBattery(s.batteryPct, s.remainWh, s.whPerKm, s.connected, s.hasBms)
+    LaunchedEffect(s.connected, s.hasBattery, s.hasBms, s.batteryPct, s.remainWh, s.whPerKm, s.fullAh) {
+        controller.updateBattery(s.batteryPct, s.remainWh, s.whPerKm, s.connected, s.hasBms, s.fullAh)
     }
     LaunchedEffect(s.hasPas, s.pasIndex, s.pasNum) {
         controller.updateAssist(s.hasPas, s.pasIndex, s.pasNum)
     }
 
     val state = controller.regionState
-    val showMap = state is RegionUiState.Ready
+    val showMap = state is RegionUiState.Ready ||
+        (state is RegionUiState.Downloading && controller.mapPackReady)
     val addressResults = controller.addressResults
     val addressOverlayVisible = addressResults != null || controller.addressError != null
 
@@ -130,7 +131,8 @@ fun MapScreen(s: UiState, controller: MapController) {
                 key(controller.packVersion) {
                     MapLibreView(controller, Modifier.fillMaxSize())
                 }
-                if (!addressOverlayVisible &&
+                if (state is RegionUiState.Ready &&
+                    !addressOverlayVisible &&
                     (controller.location != null || controller.selectedAddress != null)
                 ) {
                     FilledTonalButton(

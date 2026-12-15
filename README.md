@@ -13,7 +13,7 @@ Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/re
 | element | stan |
 |---|---|
 | analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v2.10** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
+| aplikacja Android | **v2.13** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
 | łączenie + handshake szyfrowania | **potwierdzone na żywo** |
 | kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
 | zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
@@ -51,14 +51,15 @@ poziomu wspomagania: najdłuższa strefa (poziom 1) ma zielony obrys, kolejne
 zmieniają kolor przez limonkowy, żółty i pomarańczowy aż po czerwony obrys
 poziomu 5. Aktywny poziom wspomagania z kokpitu jest wyróżniony grubszym
 obrysem i mocniejszym wypełnieniem; strefy kurczą się wraz ze spadkiem baterii
-(BMS lub procent z kontrolera).
+(BMS, a bez danych BMS procent z kontrolera liczony od wyuczonej pojemności pakietu).
 
 Mapa i routing są offline. Region w promieniu ok. 9–20 km wokół potrzebnego
 miejsca (zależnie od szacowanego zasięgu) pobiera się automatycznie, gdy mapa
 jest potrzebna: drogi z OpenStreetMap (Overpass), wysokości z AWS Terrain Tiles
 (Terrarium), kafle wektorowe OpenFreeMap oraz styl MapLibre. Gdy wybierzesz inny
 punkt startowy (GPS lub adres) albo wyjedziesz poza pobrany region, aplikacja
-sama dociągnie nowy region. Po pobraniu mapa, pozycja GPS i przeliczanie zasięgu
+sama dociągnie nowy region; podczas pobierania poprzednia mapa pozostaje widoczna.
+Po pobraniu mapa, pozycja GPS i przeliczanie zasięgu
 działają bez internetu; przycisk ponowienia pojawia się tylko po błędzie pobierania.
 
 U góry zakładki można wpisać adres (wyszukiwanie przez Nominatim / OpenStreetMap,

@@ -200,30 +200,31 @@ object RegionBuilder {
         return try {
             val root = org.json.JSONObject(raw)
             val sources = root.optJSONObject("sources")
-            if (sources != null) {
-                val names = sources.keys().asSequence().toList()
-                for (name in names) {
-                    val src = sources.optJSONObject(name) ?: continue
-                    val url = src.optString("url", "")
-                    if (url.isBlank()) continue
-                    try {
-                        val tj = org.json.JSONObject(httpGetText(url))
-                        val tiles = tj.optJSONArray("tiles")
-                        if (tiles != null) {
-                            src.remove("url")
-                            src.put("tiles", tiles)
-                            if (tj.has("minzoom")) src.put("minzoom", tj.get("minzoom"))
-                            if (tj.has("maxzoom")) src.put("maxzoom", tj.get("maxzoom"))
-                            if (tj.has("scheme")) src.put("scheme", tj.get("scheme"))
-                            if (tj.has("bounds") && !src.has("bounds")) src.put("bounds", tj.get("bounds"))
-                        }
-                    } catch (_: Throwable) {
+                ?: throw IOException("Brak źródeł w stylu mapy")
+            val names = sources.keys().asSequence().toList()
+            for (name in names) {
+                val src = sources.optJSONObject(name) ?: continue
+                val url = src.optString("url", "")
+                if (url.isBlank()) continue
+                try {
+                    val tj = org.json.JSONObject(httpGetText(url))
+                    val tiles = tj.optJSONArray("tiles")
+                    if (tiles != null) {
+                        src.remove("url")
+                        src.put("tiles", tiles)
+                        if (tj.has("minzoom")) src.put("minzoom", tj.get("minzoom"))
+                        if (tj.has("maxzoom")) src.put("maxzoom", tj.get("maxzoom"))
+                        if (tj.has("scheme")) src.put("scheme", tj.get("scheme"))
+                        if (tj.has("bounds") && !src.has("bounds")) src.put("bounds", tj.get("bounds"))
                     }
+                } catch (_: Throwable) {
                 }
             }
             root.toString()
+        } catch (e: IOException) {
+            throw e
         } catch (_: Throwable) {
-            raw
+            throw IOException("Nieprawidłowy styl mapy")
         }
     }
 
