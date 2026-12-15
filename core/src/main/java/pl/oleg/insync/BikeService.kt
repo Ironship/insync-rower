@@ -182,7 +182,10 @@ class BikeService : Service(), BikeConnection.Listener {
     override fun onTelemetry(t: Telemetry) {
         if (!wantConnected) return
         telemetry = t
-        if (t.hasLive) range.feed(t.speedKmh, t.voltageV * t.currentA, System.currentTimeMillis())
+        if (t.hasLive) {
+            val assistLevel = if (t.pasIndex >= 2) t.pasIndex - 1 else 0
+            range.feed(t.speedKmh, t.voltageV * t.currentA, System.currentTimeMillis(), assistLevel)
+        }
         ui?.onTelemetry(t)
         updateNotification(force = false)
     }

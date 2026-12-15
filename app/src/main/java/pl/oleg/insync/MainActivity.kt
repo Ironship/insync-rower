@@ -340,6 +340,7 @@ class MainActivity : ComponentActivity(), BikeConnection.Listener, CockpitAction
             if (state.hasPas) state.pasIndex = t.pasIndex
             val range = service?.range
             state.whPerKm = range?.whPerKm
+            state.whPerKmByLevel = range?.whPerKmByLevel ?: emptyMap()
             if (t.hasLive) {
                 state.hasLive = true
                 state.speedKmh = t.speedKmh

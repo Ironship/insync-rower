@@ -98,6 +98,7 @@ class MapController(context: Context) {
     private var lastQueuedBudget = Double.NaN
     private var lastQueuedBase = Double.NaN
     private var lastQueuedLoc: LatLon? = null
+    private var lastQueuedLevels: Map<Int, Double> = emptyMap()
 
     private var addressSearchGen = 0
 
@@ -124,6 +125,7 @@ class MapController(context: Context) {
     var batteryHasData by mutableStateOf(false)
     var batteryFromBms by mutableStateOf(false)
     var batteryConnected by mutableStateOf(false)
+    var batteryLevelWh by mutableStateOf<Map<Int, Double>>(emptyMap())
 
     init {
         try {
@@ -265,14 +267,17 @@ class MapController(context: Context) {
         val g = graph
         val p = effectivePoint()
         if (m != null && g != null) {
-            val needTiles = styleJson == null || !store.tilesReady
+            // Zapisany styl zawiera datowany URL kafli dostawcy; po tygodniu pakiet
+            // odświeżamy w tle (świeży styl + kafle), poprzednia mapa zostaje widoczna.
+            val stale = m.createdAt > 0 && System.currentTimeMillis() - m.createdAt > STALE_PACK_MS
+            val needTiles = styleJson == null || !store.tilesReady || stale
             if (needTiles) {
                 if (p != null && !inside(m, p)) {
                     if (regionState is RegionUiState.Error) return
                     downloadRegion(p)
                 } else {
                     if (regionState is RegionUiState.Error) return
-                    autoDownloadTiles(m)
+                    autoDownloadTiles(m, forceStyleRefresh = stale)
                 }
                 return
             }
@@ -296,10 +301,10 @@ class MapController(context: Context) {
         downloadRegion(p)
     }
 
-    private fun autoDownloadTiles(m: RegionMeta) {
+    private fun autoDownloadTiles(m: RegionMeta, forceStyleRefresh: Boolean = false) {
         if (tilesSetupRunning || regionState is RegionUiState.Downloading) return
         tilesSetupRunning = true
-        val needStyle = styleJson == null
+        val needStyle = styleJson == null || forceStyleRefresh
         regionState = RegionUiState.Downloading(
             if (needStyle) "Pobieram styl mapy…" else "Pobieram kafle mapy offline…", 0f,
         )
@@ -312,10 +317,13 @@ class MapController(context: Context) {
             try {
                 val styleText = RegionBuilder.fetchStyleJson()
                 store.saveStyleJson(styleText)
+                val refreshedMeta = m.copy(createdAt = System.currentTimeMillis())
+                store.saveMeta(refreshedMeta)
                 main.post {
                     tilesSetupRunning = false
+                    meta = refreshedMeta
                     styleJson = styleText
-                    startMapTilesDownload(m)
+                    startMapTilesDownload(refreshedMeta)
                 }
             } catch (t: Throwable) {
                 val msg = t.message ?: t.javaClass.simpleName
@@ -524,7 +532,11 @@ class MapController(context: Context) {
         connected: Boolean,
         hasBms: Boolean,
         fullAh: Double = 0.0,
+        levelWhPerKm: Map<Int, Double> = emptyMap(),
     ) {
+        val saneLevels = levelWhPerKm.filter { (lvl, v) ->
+            lvl in 1..5 && v.isFinite() && v in 2.0..30.0
+        }
         val packWh = if (fullAh in 5.0..30.0) fullAh * NOMINAL_VOLTAGE else DEFAULT_PACK_WH
         val effective = when {
             remainWh > 0.5 -> remainWh
@@ -537,7 +549,8 @@ class MapController(context: Context) {
         val changed = batteryHasData != hasData ||
             abs(batteryBudgetWh - budget) > 0.2 ||
             abs(batteryBaseWhPerKm - base) > 0.01 ||
-            batteryConnected != connected
+            batteryConnected != connected ||
+            batteryLevelWh != saneLevels
         batteryPct = pct.coerceIn(0, 100)
         batteryEffectiveWh = effective
         batteryBudgetWh = budget
@@ -545,7 +558,19 @@ class MapController(context: Context) {
         batteryHasData = hasData
         batteryFromBms = hasBms && remainWh > 0.5
         batteryConnected = connected
+        batteryLevelWh = saneLevels
         if (changed) requestRangeRecompute()
+    }
+
+    /** Mnożnik zużycia poziomu względem modelu bazowego: wyuczony per poziom, gdy dostępny. */
+    fun effectiveFactor(level: Int): Double {
+        val lvl = level.coerceIn(1, 5)
+        val learned = batteryLevelWh[lvl]
+        return if (learned != null && batteryBaseWhPerKm > 0.0) {
+            (learned / batteryBaseWhPerKm).coerceIn(0.30, 2.50)
+        } else {
+            assistFactor(lvl)
+        }
     }
 
     fun updateAssist(hasPas: Boolean, pasIndex: Int, pasNum: Int) {
@@ -568,7 +593,7 @@ class MapController(context: Context) {
         } else {
             38.0
         }
-        return (fullRangeKm * 480.0).coerceIn(9000.0, 20000.0)
+        return (fullRangeKm * 550.0).coerceIn(9000.0, 25000.0)
     }
 
     // ---- multi-level range computation ----------------------------------
@@ -587,6 +612,7 @@ class MapController(context: Context) {
         lastQueuedBudget = Double.NaN
         lastQueuedBase = Double.NaN
         lastQueuedLoc = null
+        lastQueuedLevels = emptyMap()
         applyRangeSources()
         updateRangeLayerStyles()
     }
@@ -603,10 +629,13 @@ class MapController(context: Context) {
         val baseQ = Math.round(batteryBaseWhPerKm * 20.0) / 20.0
         val moved = lastQueuedLoc == null ||
             RangeEngine.distanceM(lastQueuedLoc!!.lat, lastQueuedLoc!!.lon, p.lat, p.lon) >= 40.0
-        if (!force && budgetQ == lastQueuedBudget && baseQ == lastQueuedBase && !moved) return
+        if (!force && budgetQ == lastQueuedBudget && baseQ == lastQueuedBase && !moved &&
+            batteryLevelWh == lastQueuedLevels
+        ) return
         lastQueuedBudget = budgetQ
         lastQueuedBase = baseQ
         lastQueuedLoc = p
+        lastQueuedLevels = batteryLevelWh
         if (rangeRunning) {
             rangePending = true
             return
@@ -625,7 +654,12 @@ class MapController(context: Context) {
         rangeRunning = true
         rangeComputing = true
         val gen = ++rangeGeneration
-        val factors = DoubleArray(levels) { assistFactor(it + 1) }
+        val factors = DoubleArray(levels) { effectiveFactor(it + 1) }
+        // Strefy muszą być zagnieżdżone: wymuś niemalejące mnożniki (wyuczone wartości
+        // z szumu jazdy mogłyby inaczej odwrócić kolejność sąsiednich poziomów).
+        for (i in 1 until levels) {
+            if (factors[i] < factors[i - 1]) factors[i] = factors[i - 1]
+        }
         rangeExec.execute {
             val raw = try {
                 RangeEngine.computeLevels(
@@ -641,7 +675,7 @@ class MapController(context: Context) {
                     clipped = r.clipped,
                     bandGeoJson = r.bandGeoJson,
                     outlineGeoJson = r.reachableGeoJson,
-                    whPerKm = base * assistFactor(r.level),
+                    whPerKm = base * factors[(r.level - 1).coerceIn(0, factors.lastIndex)],
                 )
             }
             val clippedAny = raw.any { it.clipped }
@@ -930,6 +964,7 @@ class MapController(context: Context) {
         // bez niej przyjmujemy projektowe 10 Ah x 36 V.
         const val NOMINAL_VOLTAGE = 36.0
         const val DEFAULT_PACK_WH = 360.0
+        const val STALE_PACK_MS = 7L * 24L * 3600L * 1000L
         const val CLIMB_WH_PER_M = 100.0 * 9.81 / 3600.0 / 0.72
         private const val EMPTY_FC = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 

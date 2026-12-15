@@ -29,8 +29,24 @@ class RangeEstimator(
     private var winKm = 0.0
     private var winWh = 0.0
 
-    /** Zasil próbką: prędkość [km/h], moc z baterii [W], czas [ms]. */
-    fun feed(speedKmh: Double, powerW: Double, tsMs: Long) {
+    // Zużycie wyuczone osobno dla poziomów wspomagania 1..5 (indeks 0 = brak danych).
+    private val levelDistKm = DoubleArray(6)
+    private val levelWinKm = DoubleArray(6)
+    private val levelWinWh = DoubleArray(6)
+    private val levelWhPerKm = arrayOfNulls<Double>(6)
+
+    /**
+     * Wyuczone zużycie [Wh/km] dla poziomów 1..5 po przejechaniu nimi co najmniej
+     * [minDistanceKm]. Poziomy bez wystarczających danych są pomijane.
+     */
+    val whPerKmByLevel: Map<Int, Double>
+        get() = (1..5).mapNotNull { lvl ->
+            val c = levelWhPerKm[lvl]
+            if (c != null && levelDistKm[lvl] >= minDistanceKm && c in 1.0..40.0) lvl to c else null
+        }.toMap()
+
+    /** Zasil próbką: prędkość [km/h], moc z baterii [W], czas [ms], poziom wspomagania 0..5. */
+    fun feed(speedKmh: Double, powerW: Double, tsMs: Long, assistLevel: Int = 0) {
         if (lastTs < 0) { lastTs = tsMs; return }
         val dtH = (tsMs - lastTs) / 3_600_000.0
         lastTs = tsMs
@@ -47,6 +63,17 @@ class RangeEstimator(
             whPerKm = whPerKm?.let { it + alpha * (sample - it) } ?: sample
             winKm = 0.0; winWh = 0.0
         }
+        val lvl = assistLevel.coerceIn(0, 5)
+        if (lvl in 1..5) {
+            levelDistKm[lvl] += dKm
+            levelWinKm[lvl] += dKm
+            levelWinWh[lvl] += dWh
+            if (levelWinKm[lvl] >= 0.1) {
+                val sample = levelWinWh[lvl] / levelWinKm[lvl]
+                levelWhPerKm[lvl] = levelWhPerKm[lvl]?.let { it + alpha * (sample - it) } ?: sample
+                levelWinKm[lvl] = 0.0; levelWinWh[lvl] = 0.0
+            }
+        }
     }
 
     /** Szacowany zasięg [km] dla pozostałej energii, albo null, gdy za mało danych. */
@@ -59,5 +86,7 @@ class RangeEstimator(
     fun reset() {
         distanceKm = 0.0; energyWh = 0.0; whPerKm = null
         lastTs = -1L; winKm = 0.0; winWh = 0.0
+        levelDistKm.fill(0.0); levelWinKm.fill(0.0); levelWinWh.fill(0.0)
+        levelWhPerKm.fill(null)
     }
 }

@@ -225,7 +225,7 @@ object RangeEngine {
         val latS = meta.centerLat - dLat
         val lonW = meta.centerLon - dLon
         val lonE = meta.centerLon + dLon
-        val cols = max(48, Math.ceil(2.0 * meta.radiusM / 160.0).toInt())
+        val cols = max(48, Math.ceil(2.0 * meta.radiusM / 160.0).toInt()).coerceAtMost(180)
         val rows = cols
         val cellM = 2.0 * meta.radiusM / cols
         val cellAreaKm2 = (cellM / 1000.0) * (cellM / 1000.0)
@@ -321,10 +321,10 @@ object RangeEngine {
             val mask = masks[idx]
             var filled = 0
             for (b in mask) if (b) filled++
-            val reachableGeo = if (filled > 0) {
+            val (reachableGeo, reachablePolyArea) = if (filled > 0) {
                 buildGeoJson(mask, cols, rows, latN, latS, lonW, lonE)
             } else {
-                null
+                Pair(null, 0.0)
             }
             val bandMask = if (idx < count - 1) {
                 val inner = masks[idx + 1]
@@ -334,18 +334,18 @@ object RangeEngine {
             }
             var bandFilled = 0
             for (b in bandMask) if (b) bandFilled++
-            val bandGeo = if (bandFilled > 0) {
+            val (bandGeo, bandPolyArea) = if (bandFilled > 0) {
                 buildGeoJson(bandMask, cols, rows, latN, latS, lonW, lonE)
             } else {
-                null
+                Pair(null, 0.0)
             }
             results.add(
                 LevelRangeResult(
                     level = idx + 1,
                     bandGeoJson = bandGeo,
                     reachableGeoJson = reachableGeo,
-                    reachableAreaKm2 = filled * cellAreaKm2,
-                    bandAreaKm2 = bandFilled * cellAreaKm2,
+                    reachableAreaKm2 = if (reachableGeo != null) reachablePolyArea else filled * cellAreaKm2,
+                    bandAreaKm2 = if (bandGeo != null) bandPolyArea else bandFilled * cellAreaKm2,
                     reachableNodes = reachableNodes[idx],
                     clipped = clippedFlags[idx],
                 ),
@@ -380,7 +380,7 @@ object RangeEngine {
         latS: Double,
         lonW: Double,
         lonE: Double,
-    ): String? {
+    ): Pair<String?, Double> {
         val edges = HashMap<Long, ArrayList<Long>>()
         fun key(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
         fun xOf(k: Long): Int = (k shr 32).toInt()
@@ -399,7 +399,7 @@ object RangeEngine {
                 if (x == 0 || !mask[y * cols + x - 1]) addEdge(x, y + 1, x, y)
             }
         }
-        if (edges.isEmpty()) return null
+        if (edges.isEmpty()) return Pair(null, 0.0)
 
         val used = HashSet<Long>()
         fun pairKey(a: Long, b: Long): Long {
@@ -447,7 +447,7 @@ object RangeEngine {
                 }
             }
         }
-        if (loops.isEmpty()) return null
+        if (loops.isEmpty()) return Pair(null, 0.0)
 
         fun signedArea(r: List<DPoint>): Double {
             var s = 0.0
@@ -513,6 +513,21 @@ object RangeEngine {
             target?.holes?.add(h)
         }
 
+        // Powierzchnia faktycznie narysowanego poligonu (obrysy minus dziury),
+        // przeliczona z jednostek siatki na km² w przybliżeniu prostokątnym.
+        val midLat = (latN + latS) / 2.0
+        val cellLonM = (lonE - lonW) / cols * 111320.0 * cos(Math.toRadians(midLat))
+        val cellLatM = (latN - latS) / rows * 111320.0
+        var netCells = 0.0
+        for (poly in smoothedOuters) {
+            if (poly.outer.size < 3) continue
+            netCells += abs(signedArea(poly.outer))
+            for (hole in poly.holes) {
+                if (hole.size >= 3) netCells -= abs(signedArea(hole))
+            }
+        }
+        val polygonAreaKm2 = max(0.0, netCells) * cellLonM * cellLatM / 1_000_000.0
+
         val sb = StringBuilder(8192)
         sb.append("{\"type\":\"FeatureCollection\",\"features\":[")
         var firstFeature = true
@@ -530,7 +545,7 @@ object RangeEngine {
             sb.append("]}}")
         }
         sb.append("]}")
-        return if (firstFeature) null else sb.toString()
+        return Pair(if (firstFeature) null else sb.toString(), if (firstFeature) 0.0 else polygonAreaKm2)
     }
 
     private fun appendRing(

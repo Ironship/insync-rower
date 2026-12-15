@@ -99,8 +99,10 @@ fun MapScreen(s: UiState, controller: MapController) {
             controller.stopLocation()
         }
     }
-    LaunchedEffect(s.connected, s.hasBattery, s.hasBms, s.batteryPct, s.remainWh, s.whPerKm, s.fullAh) {
-        controller.updateBattery(s.batteryPct, s.remainWh, s.whPerKm, s.connected, s.hasBms, s.fullAh)
+    LaunchedEffect(s.connected, s.hasBattery, s.hasBms, s.batteryPct, s.remainWh, s.whPerKm, s.fullAh, s.whPerKmByLevel) {
+        controller.updateBattery(
+            s.batteryPct, s.remainWh, s.whPerKm, s.connected, s.hasBms, s.fullAh, s.whPerKmByLevel,
+        )
     }
     LaunchedEffect(s.hasPas, s.pasIndex, s.pasNum) {
         controller.updateAssist(s.hasPas, s.pasIndex, s.pasNum)
@@ -535,7 +537,7 @@ private fun RangeLegendCard(controller: MapController) {
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     } else if (ranges.isNotEmpty()) {
-                        val factor = MapController.assistFactor(active)
+                        val factor = controller.effectiveFactor(active)
                         Text(
                             "Aktywny poziom %d: %.1f Wh/km, %.0f Wh na 100 m podjazdu; bez rekuperacji.".format(
                                 active,
