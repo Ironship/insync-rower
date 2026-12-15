@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Rozstrzyga, czy ladunek ramek jest szyfrowany, i jesli tak - w jakim trybie.
+Decides whether frame payloads are encrypted and, if so, in which mode.
 
-Trzy pomiary, kazdy odpowiada na inne pytanie:
+Three measurements, each answering a different question:
 
-  entropia      czy dane w ogole wygladaja losowo (szyfr ~8.00 bitow/bajt,
-                zwykly protokol binarny zwykle 3-6)
-  chi-kwadrat   czy rozklad bajtow jest rowny; entropia bywa myląca przy
-                malej probce, chi-kwadrat lapie subtelniejsze odchylenia
-  powtorzenia   czy te same 16-bajtowe bloki wystepuja wielokrotnie; to
-                odroznia ECB (powtarza) od CBC/CTR (nie powtarza)
+  entropy      does the data look random at all (cipher ~8.00 bits/byte,
+               ordinary binary protocol usually 3-6)
+  chi-square   is the byte distribution uniform; entropy can be misleading on
+               small samples, chi-square catches subtler deviations
+  repeats      do the same 16-byte blocks occur many times; this tells
+               ECB (repeats) from CBC/CTR (does not repeat)
 
-Punkt odniesienia: ten sam pomiar na danych z os.urandom, zeby bylo widac,
-jak wyglada gorna granica.
+Reference point: the same measurement on os.urandom data, to show the upper
+bound.
 
-Uzycie:
+Usage:
     python entropy_check.py ..\\capture\\btsnoop_hci.log
 """
 
@@ -41,10 +41,10 @@ def entropy(data: bytes) -> float:
 
 
 def chi_square(data: bytes) -> float:
-    """Chi-kwadrat wzgledem rozkladu rownomiernego (255 stopni swobody).
+    """Chi-square against a uniform distribution (255 degrees of freedom).
 
-    Dla danych losowych oczekujemy ~255. Wartosci rzedu tysiecy oznaczaja
-    wyrazna strukture.
+    For random data we expect ~255. Values in the thousands indicate
+    clear structure.
     """
     if not data:
         return 0.0
@@ -54,7 +54,7 @@ def chi_square(data: bytes) -> float:
 
 
 def block_stats(payloads: list[bytes]) -> tuple[int, int, int]:
-    """(blokow razem, blokow unikalnych, najwieksza liczba powtorzen)."""
+    """(total blocks, unique blocks, highest repeat count)."""
     blocks = collections.Counter()
     for p in payloads:
         for i in range(0, len(p) - BLOCK + 1, BLOCK):
@@ -67,22 +67,22 @@ def block_stats(payloads: list[bytes]) -> tuple[int, int, int]:
 def analyse(label: str, payloads: list[bytes]) -> None:
     data = b"".join(payloads)
     if not data:
-        print(f"\n{label}: brak danych")
+        print(f"\n{label}: no data")
         return
     total, uniq, top = block_stats(payloads)
     h = entropy(data)
     x2 = chi_square(data)
 
     print(f"\n{label}")
-    print(f"  ramek                  : {len(payloads)}")
-    print(f"  bajtow                 : {len(data):,}")
-    print(f"  entropia               : {h:.4f} bitow/bajt   (max 8.0)")
-    print(f"  chi-kwadrat            : {x2:,.0f}            (losowe ~255)")
-    print(f"  blokow 16B             : {total:,}")
-    print(f"  blokow unikalnych      : {uniq:,}  ({100*uniq/total:.2f}%)")
-    print(f"  najczestszy blok       : {top}x")
+    print(f"  frames                 : {len(payloads)}")
+    print(f"  bytes                  : {len(data):,}")
+    print(f"  entropy                : {h:.4f} bits/byte   (max 8.0)")
+    print(f"  chi-square             : {x2:,.0f}            (random ~255)")
+    print(f"  16-byte blocks         : {total:,}")
+    print(f"  unique blocks          : {uniq:,}  ({100*uniq/total:.2f}%)")
+    print(f"  most frequent block    : {top}x")
     if len(data) % BLOCK == 0:
-        print("  dlugosc               : wielokrotnosc 16 - zgodne ze szyfrem blokowym")
+        print("  length                 : multiple of 16 - consistent with a block cipher")
 
 
 def main() -> int:
@@ -91,7 +91,7 @@ def main() -> int:
         return 1
     log = Path(sys.argv[1])
     if not log.exists():
-        print(f"brak pliku: {log}", file=sys.stderr)
+        print(f"file not found: {log}", file=sys.stderr)
         return 1
 
     frames = sd.extract_att(log)
@@ -102,18 +102,18 @@ def main() -> int:
         for (handle, direction), st in sorted(streams.items()):
             if len(st.frames) < 50:
                 continue
-            arrow = "telefon -> rower" if direction == "TX" else "rower -> telefon"
+            arrow = "phone -> bike" if direction == "TX" else "bike -> phone"
             analyse(
                 f"conn 0x{conn:04x}  handle 0x{handle:04x}  {arrow}",
                 [f.value for f in st.frames],
             )
 
-    # Punkt odniesienia - jak wyglada naprawde losowy strumien tej samej wielkosci
+    # Reference point - what a truly random stream of the same size looks like
     print("\n" + "-" * 60)
     ref = [os.urandom(16) for _ in range(5000)]
-    analyse("ODNIESIENIE: os.urandom (czysty szum)", ref)
+    analyse("REFERENCE: os.urandom (pure noise)", ref)
 
-    # I drugie odniesienie - typowy jawny protokol binarny
+    # Second reference - a typical plaintext binary protocol
     print("\n" + "-" * 60)
     plain = []
     for i in range(5000):
@@ -121,7 +121,7 @@ def main() -> int:
         plain.append(bytes([0xA5, 0x5A, i % 256, speed & 0xFF, speed >> 8,
                             90 - i // 500, 0x00, 0x00,
                             0, 0, 0, 0, 0, 0, 0, 0]))
-    analyse("ODNIESIENIE: typowy jawny protokol binarny", plain)
+    analyse("REFERENCE: typical plaintext binary protocol", plain)
     return 0
 
 

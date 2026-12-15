@@ -56,7 +56,7 @@ import pl.oleg.insync.DeviceRow
 import pl.oleg.insync.StatusKind
 import pl.oleg.insync.UiState
 
-/** Zdarzenia z ekranu — obsługuje je MainActivity. */
+/** Screen events — handled by MainActivity. */
 interface CockpitActions {
     fun onConnect()
     fun onDisconnect()
@@ -111,7 +111,7 @@ fun CockpitScreen(s: UiState, a: CockpitActions) {
         AlertDialog(
             onDismissRequest = { s.replayReport = null },
             confirmButton = { TextButton(onClick = { s.replayReport = null }) { Text("OK") } },
-            title = { Text("Test protokołu na logu") },
+            title = { Text("Log protocol replay") },
             text = {
                 Text(
                     report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
@@ -153,7 +153,7 @@ private fun SpeedBlock(s: UiState) {
         )
         Text("km/h", style = MaterialTheme.typography.titleMedium, color = c.onSurfaceVariant)
         Spacer(Modifier.height(18.dp))
-        Text("Zasięg", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
+        Text("Range", style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
         Text(
             text = if (s.connected && s.hasBattery && s.rangeValid) "%.0f km".format(s.rangeKm) else "— km",
             style = MaterialTheme.typography.headlineLarge,
@@ -171,7 +171,7 @@ private fun BatteryCard(s: UiState) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Bateria", style = MaterialTheme.typography.titleMedium)
+                Text("Battery", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (s.hasBattery) "${s.batteryPct} %" else "— %",
@@ -186,8 +186,8 @@ private fun BatteryCard(s: UiState) {
             )
             if (s.hasBms) {
                 val parts = buildList {
-                    add("zdrowie ${s.soh} %")
-                    if (s.cycles > 0) add("${s.cycles} cykli")
+                    add("health ${s.soh} %")
+                    if (s.cycles > 0) add("${s.cycles} cycles")
                     add("${s.tempC} °C")
                     if (s.fullAh > 0) add("%.1f Ah".format(s.fullAh))
                 }
@@ -215,27 +215,27 @@ private fun Readout(label: String, value: String, modifier: Modifier = Modifier)
 @Composable
 private fun ReadoutsRow(s: UiState) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Readout("Napięcie", if (s.hasLive) "%.1f V".format(s.voltageV) else "—", Modifier.weight(1f))
-        Readout("Moc", if (s.hasLive) "%.0f W".format(s.powerW) else "—", Modifier.weight(1f))
-        Readout("Kadencja", if (s.hasBattery) "${s.cadence}" else "—", Modifier.weight(1f))
+        Readout("Voltage", if (s.hasLive) "%.1f V".format(s.voltageV) else "—", Modifier.weight(1f))
+        Readout("Power", if (s.hasLive) "%.0f W".format(s.powerW) else "—", Modifier.weight(1f))
+        Readout("Cadence", if (s.hasBattery) "${s.cadence}" else "—", Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun AssistCard(s: UiState, a: CockpitActions) {
-    val levels = BafangProtocol.pasTable(s.pasNum).size - 2       // bez WALK i "0"
+    val levels = BafangProtocol.pasTable(s.pasNum).size - 2       // excluding WALK and "0"
     val options = listOf("W") + (0..levels).map { it.toString() }   // indeks = pasIndex
     val label = if (!s.connected || !s.hasPas) "—" else when (s.pasIndex) {
-        0 -> "WALK"; 1 -> "wyłączone"; else -> "poziom ${s.pasIndex - 1}"
+        0 -> "WALK"; 1 -> "off"; else -> "level ${s.pasIndex - 1}"
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Wspomaganie", style = MaterialTheme.typography.titleMedium)
+                Text("Assist", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
                 Text(label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             }
-            // Wysokie segmenty: to jest dotykane w jeździe, w rękawiczkach.
+            // Tall segments: these are tapped while riding, often with gloves on.
             SingleChoiceSegmentedButtonRow(
                 Modifier.fillMaxWidth().padding(top = 14.dp)
                     .horizontalScroll(rememberScrollState()).height(64.dp),
@@ -251,9 +251,9 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
                     ) { Text(text, style = MaterialTheme.typography.titleLarge) }
                 }
             }
-            // Tryb ECO/SPORT — bit w tej samej komendzie co poziom i światła.
+            // ECO/SPORT mode — a bit in the same command as level and lights.
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Tryb", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Mode", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
                 SingleChoiceSegmentedButtonRow(Modifier.height(44.dp)) {
                     SegmentedButton(
@@ -280,12 +280,12 @@ private fun AssistCard(s: UiState, a: CockpitActions) {
 private fun LightsCard(s: UiState, a: CockpitActions) {
     Card(Modifier.fillMaxWidth()) {
         ListItem(
-            headlineContent = { Text("Światła") },
+            headlineContent = { Text("Lights") },
             supportingContent = {
                 Text(
-                    if (!s.connected) "Brak połączenia"
-                    else if (!s.hasPas) "Czekam na odczyt wspomagania"
-                    else if (s.headlight) "Włączone" else "Wyłączone"
+                    if (!s.connected) "Not connected"
+                    else if (!s.hasPas) "Waiting for assist reading"
+                    else if (s.headlight) "On" else "Off"
                 )
             },
             trailingContent = {
@@ -304,11 +304,11 @@ private fun LightsCard(s: UiState, a: CockpitActions) {
 private fun ConnectButton(s: UiState, a: CockpitActions) {
     if (s.sessionActive || s.connected) {
         OutlinedButton(onClick = a::onDisconnect, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text("Rozłącz")
+            Text("Disconnect")
         }
     } else {
         Button(onClick = a::onConnect, enabled = !s.scanning, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text(if (s.scanning) "Szukam…" else "Szukaj roweru")
+            Text(if (s.scanning) "Scanning…" else "Find bike")
         }
     }
 }
@@ -316,18 +316,18 @@ private fun ConnectButton(s: UiState, a: CockpitActions) {
 @Composable
 private fun DiagnosticsSection(s: UiState, a: CockpitActions) {
     TextButton(onClick = { s.diagOpen = !s.diagOpen }) {
-        Text(if (s.diagOpen) "Diagnostyka  ▾" else "Diagnostyka  ▸")
+        Text(if (s.diagOpen) "Diagnostics  ▾" else "Diagnostics  ▸")
     }
     if (!s.diagOpen) return
     Column {
         if (s.showBatteryButton) {
             OutlinedButton(onClick = a::onBatteryOpt, modifier = Modifier.fillMaxWidth()) {
-                Text("Zezwól na pracę w tle (bateria)")
+                Text("Allow background activity (battery)")
             }
             Spacer(Modifier.height(8.dp))
         }
         OutlinedButton(onClick = a::onTestLog, modifier = Modifier.fillMaxWidth()) {
-            Text("Test protokołu na zapisanym logu")
+            Text("Replay saved log")
         }
         Spacer(Modifier.height(12.dp))
         OutlinedCard(Modifier.fillMaxWidth()) {
@@ -346,7 +346,7 @@ private fun DiagnosticsSection(s: UiState, a: CockpitActions) {
 private fun DevicePickerDialog(list: List<DeviceRow>, a: CockpitActions) {
     AlertDialog(
         onDismissRequest = a::onDismissDevices,
-        title = { Text("Wybierz rower (${list.size})") },
+        title = { Text("Choose bike (${list.size})") },
         text = {
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 items(list, key = { it.address }) { d ->
@@ -354,7 +354,7 @@ private fun DevicePickerDialog(list: List<DeviceRow>, a: CockpitActions) {
                         headlineContent = { Text(d.name) },
                         supportingContent = { Text("${d.address}   ${d.rssi} dBm") },
                         leadingContent = if (d.bike) {
-                            { Text("ROWER", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                            { Text("BIKE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
                         } else null,
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable { a.onDeviceChosen(d.address) },
@@ -363,7 +363,7 @@ private fun DevicePickerDialog(list: List<DeviceRow>, a: CockpitActions) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = a::onRescan) { Text("Skanuj ponownie") } },
-        dismissButton = { TextButton(onClick = a::onDismissDevices) { Text("Anuluj") } },
+        confirmButton = { TextButton(onClick = a::onRescan) { Text("Scan again") } },
+        dismissButton = { TextButton(onClick = a::onDismissDevices) { Text("Cancel") } },
     )
 }

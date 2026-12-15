@@ -10,8 +10,8 @@ def keystoreProps = new Properties()
 if (keystorePropsFile.exists()) keystoreProps.load(new FileInputStream(keystorePropsFile))
 def hasRelease = keystoreFile.exists() && keystorePropsFile.exists()
 
-// Aplikacja na Wear OS (Pixel Watch 3): ten sam rdzeń co telefon,
-// własny ekran w Wear Compose. Samodzielna — łączy się z rowerem bez telefonu.
+// Wear OS app (Pixel Watch 3): the same core as the phone,
+// with its own Wear Compose screen. Standalone — connects to the bike without a phone.
 android {
     namespace 'pl.oleg.insync.wear'
     compileSdk 36
@@ -64,7 +64,7 @@ dependencies {
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.foundation:foundation'
 
-    // Wear Compose: komponenty dopasowane do okrągłego ekranu i koronki
+    // Wear Compose: components sized for a round screen and crown input
     implementation 'androidx.wear.compose:compose-material3:1.5.0'
     implementation 'androidx.wear.compose:compose-foundation:1.5.0'
 }

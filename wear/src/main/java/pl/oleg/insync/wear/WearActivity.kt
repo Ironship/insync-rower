@@ -66,9 +66,9 @@ import pl.oleg.insync.Telemetry
 import pl.oleg.insync.UiState
 
 /**
- * Kokpit na zegarek. Ten sam rdzeń co na telefonie (usługa pierwszoplanowa
- * jest właścicielem połączenia); ekran robi tylko dwie rzeczy: wybór roweru
- * i kokpit. Koronka zmienia poziom wspomagania, przycisk przełącza światła.
+ * Watch cockpit. Same core as the phone (the foreground service owns the
+ * connection); the screen only does two things: bike selection and the cockpit.
+ * The crown changes the assist level, the button toggles the headlight.
  */
 @SuppressLint("MissingPermission")
 class WearActivity : ComponentActivity(), BikeConnection.Listener {
@@ -85,7 +85,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     ) { r ->
         if (r.values.all { it }) startScan()
         else {
-            state.status = "Brak uprawnień Bluetooth"
+            state.status = "Bluetooth permission missing"
             state.statusKind = StatusKind.Error
             android.util.Log.i("INSYNC", state.status)
         }
@@ -108,9 +108,9 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         setContent {
             MaterialTheme {
                 AppScaffold {
-                    // Po wybraniu roweru zostajemy na kokpicie — nawet gdy łącze
-                    // chwilowo padnie i usługa je wznawia. Do listy wracamy tylko
-                    // przyciskiem „Rozłącz".
+                    // After choosing a bike we stay on the cockpit — even if the link
+                    // drops briefly and the service resumes it. We return to the list
+                    // only via the "Disconnect" button.
                     if (state.sessionActive) Cockpit(
                         s = state,
                         onLevel = { d -> changeLevel(d) },
@@ -133,9 +133,9 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     }
 
     /**
-     * Hak diagnostyczny: `adb shell am start -n pl.oleg.insync/.wear.WearActivity
-     * --es connect AA:BB:CC:DD:EE:FF` otwiera kokpit i zleca połączenie — pozwala
-     * obejrzeć układ ekranu i przetestować usługę bez roweru w zasięgu.
+     * Diagnostic hook: `adb shell am start -n pl.oleg.insync/.wear.WearActivity
+     * --es connect AA:BB:CC:DD:EE:FF` opens the cockpit and requests a connection —
+     * lets you inspect the screen layout and test the service without a bike in range.
      */
     private fun handleConnectExtra(intent: Intent?) {
         val addr = intent?.getStringExtra("connect") ?: return
@@ -158,7 +158,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         super.onDestroy()
     }
 
-    // --- skanowanie ---------------------------------------------------------
+    // --- scanning -----------------------------------------------------------
 
     private fun ensurePermissionsThenScan() {
         val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
@@ -181,13 +181,13 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
 
     private fun startScan() {
         if (!adapter.isEnabled) {
-            state.status = "Włącz Bluetooth"; state.statusKind = StatusKind.Error
+            state.status = "Turn on Bluetooth"; state.statusKind = StatusKind.Error
             return
         }
         if (state.scanning) return
         main.removeCallbacks(stopScan)
         found.clear(); state.devices = emptyList(); state.scanning = true
-        state.status = "Szukam…"; state.statusKind = StatusKind.Busy
+        state.status = "Scanning…"; state.statusKind = StatusKind.Busy
         adapter.bluetoothLeScanner?.startScan(scanCallback)
         main.postDelayed(stopScan, 6000)
     }
@@ -196,8 +196,8 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         if (state.scanning) {
             state.scanning = false
             adapter.bluetoothLeScanner?.stopScan(scanCallback)
-            if (found.isEmpty()) { state.status = "Nie znaleziono"; state.statusKind = StatusKind.Error }
-            else { state.status = "Wybierz rower"; state.statusKind = StatusKind.Idle }
+            if (found.isEmpty()) { state.status = "Not found"; state.statusKind = StatusKind.Error }
+            else { state.status = "Choose bike"; state.statusKind = StatusKind.Idle }
         }
     }
 
@@ -209,7 +209,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
             .setAction(BikeService.ACTION_CONNECT)
             .putExtra(BikeService.EXTRA_ADDRESS, address)
         ContextCompat.startForegroundService(this, i)
-        state.status = "Łączę…"; state.statusKind = StatusKind.Busy
+        state.status = "Connecting…"; state.statusKind = StatusKind.Busy
     }
 
     private fun disconnect() {
@@ -217,7 +217,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         startService(Intent(this, BikeService::class.java).setAction(BikeService.ACTION_DISCONNECT))
     }
 
-    // --- sterowanie ---------------------------------------------------------
+    // --- controls -----------------------------------------------------------
 
     private fun changeLevel(delta: Int) {
         val max = BafangProtocol.pasTable(state.pasNum).size - 1
@@ -230,24 +230,24 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
         service?.setPasAndLight(state.pasIndex, state.headlight, state.pasNum, state.sport)
     }
 
-    // --- zdarzenia z usługi -------------------------------------------------
+    // --- service events -----------------------------------------------------
 
     override fun onState(s: BikeConnection.State, detail: String?) {
-        android.util.Log.i("INSYNC", "stan: $s ${detail ?: ""}")
+        android.util.Log.i("INSYNC", "state: $s ${detail ?: ""}")
         main.post {
             state.sessionActive = service?.sessionActive == true
             state.connected = s == BikeConnection.State.READY
             when (s) {
-                BikeConnection.State.READY -> { state.status = "Połączono"; state.statusKind = StatusKind.Ok }
+                BikeConnection.State.READY -> { state.status = "Connected"; state.statusKind = StatusKind.Ok }
                 BikeConnection.State.DISCONNECTED -> {
                     state.hasLive = false; state.speedKmh = 0.0
                     state.hasPas = false
                     state.hasBattery = false; state.rangeValid = false
-                    // W trwającej sesji rozłączenie jest przejściowe — usługa wznawia.
-                    if (state.sessionActive) { state.status = "Wznawiam…"; state.statusKind = StatusKind.Busy }
-                    else { state.status = "Rozłączono"; state.statusKind = StatusKind.Idle }
+                    // During an active session a disconnect is temporary — the service resumes.
+                    if (state.sessionActive) { state.status = "Resuming…"; state.statusKind = StatusKind.Busy }
+                    else { state.status = "Disconnected"; state.statusKind = StatusKind.Idle }
                 }
-                else -> { state.status = "Łączę…"; state.statusKind = StatusKind.Busy }
+                else -> { state.status = "Connecting…"; state.statusKind = StatusKind.Busy }
             }
         }
     }
@@ -267,7 +267,7 @@ class WearActivity : ComponentActivity(), BikeConnection.Listener {
     override fun onLog(message: String) {}
 }
 
-// --- ekrany ---------------------------------------------------------------
+// --- screens --------------------------------------------------------------
 
 @Composable
 private fun DevicesScreen(s: UiState, onScan: () -> Unit, onPick: (String) -> Unit) {
@@ -280,13 +280,13 @@ private fun DevicesScreen(s: UiState, onScan: () -> Unit, onPick: (String) -> Un
             }
             item {
                 Button(onClick = onScan, enabled = !s.scanning, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (s.scanning) "Szukam…" else "Szukaj roweru")
+                    Text(if (s.scanning) "Scanning…" else "Find bike")
                 }
             }
             items(s.devices ?: emptyList()) { d ->
                 Button(onClick = { onPick(d.address) }, modifier = Modifier.fillMaxWidth()) {
                     Column {
-                        Text((if (d.bike) "ROWER · " else "") + d.name, style = MaterialTheme.typography.labelMedium)
+                        Text((if (d.bike) "BIKE · " else "") + d.name, style = MaterialTheme.typography.labelMedium)
                         Text("${d.rssi} dBm", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -297,22 +297,22 @@ private fun DevicesScreen(s: UiState, onScan: () -> Unit, onPick: (String) -> Un
 }
 
 /**
- * Kokpit ułożony pod okrągły ekran (41 i 45 mm):
- *  - górny pas zostaje dla zegara systemowego,
- *  - prędkość z jednostką w jednej linii, rozmiar liczony z szerokości ekranu,
- *  - bateria · zasięg i poziom w najszerszym pasie koła,
- *  - światła jako EdgeButton, który sam dopasowuje się do dolnej krzywizny,
- *  - rozłączenie: dotknięcie napisu stanu, potwierdzone drugim dotknięciem
- *    w ciągu 3 s (żeby nie rozłączyć się przypadkiem w jeździe).
+ * Cockpit laid out for a round screen (41 and 45 mm):
+ *  - the top band is left for the system clock,
+ *  - speed and unit on one line, sized from screen width,
+ *  - battery · range and level across the widest band of the circle,
+ *  - lights as an EdgeButton that fits the bottom curve by itself,
+ *  - disconnect: tap the status label, confirmed by a second tap within
+ *    3 s (so you do not disconnect by accident while riding).
  */
 @Composable
 private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onDisconnect: () -> Unit) {
-    // Koronka: obrót o próg = jeden poziom w górę/dół.
+    // Crown: rotation past a threshold = one level up/down.
     val focus = remember { FocusRequester() }
     val acc = remember { floatArrayOf(0f) }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    // Skala z szerokości ekranu: 41 mm ≈ 204 dp, 45 mm ≈ 228 dp.
+    // Scale from screen width: 41 mm ≈ 204 dp, 45 mm ≈ 228 dp.
     val w = LocalConfiguration.current.screenWidthDp.toFloat()
     val speedSp = (w * 0.23f).sp
     val unitSp = (w * 0.058f).sp
@@ -338,14 +338,14 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    // góra: miejsce na zegar systemowy; dół: na EdgeButton
+                    // top: room for the system clock; bottom: room for the EdgeButton
                     .padding(top = (w * 0.13f).dp, bottom = (w * 0.27f).dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                // Stan — jednocześnie przycisk rozłączenia (dwa dotknięcia).
+                // Status — also the disconnect button (two taps).
                 Text(
-                    text = if (confirm) "Rozłączyć?" else s.status,
+                    text = if (confirm) "Disconnect?" else s.status,
                     style = MaterialTheme.typography.labelSmall,
                     color = when {
                         confirm -> MaterialTheme.colorScheme.error
@@ -379,7 +379,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
                     0 -> "WALK"; 1 -> "0"; else -> "${s.pasIndex - 1}"
                 }
                 Text(
-                    "wspomaganie $level",
+                    "assist $level",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 2.dp),
@@ -392,7 +392,7 @@ private fun Cockpit(s: UiState, onLevel: (Int) -> Unit, onLight: () -> Unit, onD
                 colors = if (s.headlight) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                Text(if (s.headlight) "Światła wł." else "Światła")
+                Text(if (s.headlight) "Lights on" else "Lights")
             }
         }
     }

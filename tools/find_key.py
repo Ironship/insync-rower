@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-Odzyskuje staly klucz AES-128 mostka PairLink i odszyfrowuje log.
+Recovers the PairLink bridge's fixed AES-128 key and decrypts the log.
 
-Metoda: klucz staly jest gdzies w libnative-lib.so. Biblioteka jest malutka
-(17 KB), wiec zamiast analizowac kod ARM64 probujemy PO KOLEI kazde
-16-bajtowe okno pliku jako klucz AES-128-ECB i sprawdzamy, czy odszyfrowany
-handshake ma sens.
+Method: the fixed key is somewhere in libnative-lib.so. The library is tiny
+(17 KB), so instead of analysing ARM64 code we try EVERY 16-byte window of the
+file as an AES-128-ECB key in turn and check whether the decrypted handshake
+makes sense.
 
-Sygnatury poprawnego odszyfrowania (z kodu PlBleService):
-  1. pierwsza komenda handshake niesie dyncRand1 = 44 33 11 11
-     (PlBleService.dyncRand1, wysylane przez gen_cmd_encry) - known plaintext,
-  2. ramka CAN spelnia: odszyfrowane[4] + 5 <= dlugosc  (bajt 4 to DLC).
+Signatures of correct decryption (from the PlBleService code):
+  1. the first handshake command carries dyncRand1 = 44 33 11 11
+     (PlBleService.dyncRand1, sent by gen_cmd_encry) - known plaintext,
+  2. a CAN frame satisfies: decrypted[4] + 5 <= length  (byte 4 is DLC).
 
-Uzycie:
+Usage:
     python find_key.py ..\\so\\libnative-lib.so ..\\capture\\btsnoop_hci.log
 """
 
@@ -38,7 +38,7 @@ def aes_ecb_decrypt(key: bytes, data: bytes) -> bytes:
 
 
 def looks_like_can(pt: bytes) -> bool:
-    """Czy odszyfrowany blok wyglada jak ramka CAN Bafang."""
+    """Does the decrypted block look like a Bafang CAN frame?"""
     if len(pt) < 5:
         return False
     dlc = pt[4]
@@ -57,7 +57,7 @@ def frames_on(log: Path, handle: int, direction: str, limit: int) -> list[bytes]
 
 
 def key_windows(blob: bytes):
-    """Kazde 16-bajtowe okno pliku, z deduplikacja."""
+    """Every 16-byte window of the file, deduplicated."""
     seen = set()
     for i in range(len(blob) - 16 + 1):
         k = blob[i:i + 16]
@@ -74,28 +74,28 @@ def main() -> int:
     log = Path(sys.argv[2])
     for p in (so, log):
         if not p.exists():
-            print(f"brak pliku: {p}", file=sys.stderr)
+            print(f"file not found: {p}", file=sys.stderr)
             return 1
 
     blob = so.read_bytes()
 
-    # Zbierz probki handshake (CONTROL, oba kierunki) - zawsze staly klucz.
+    # Collect handshake samples (CONTROL, both directions) - always the fixed key.
     tx_ctrl = frames_on(log, CONTROL_HANDLE, "TX", 8)
     rx_ctrl = frames_on(log, CONTROL_HANDLE, "RX", 8)
-    print(f"ramek CONTROL TX: {len(tx_ctrl)}, RX: {len(rx_ctrl)}")
+    print(f"CONTROL frames TX: {len(tx_ctrl)}, RX: {len(rx_ctrl)}")
     if tx_ctrl:
-        print("pierwsze CONTROL TX (zaszyfrowane):")
+        print("first CONTROL TX (encrypted):")
         for f in tx_ctrl[:3]:
             print("   ", f.hex(" "))
 
     samples = [f for f in (tx_ctrl + rx_ctrl) if len(f) % 16 == 0 and len(f) >= 16]
     if not samples:
-        print("Brak ramek CONTROL o dlugosci wielokrotnej 16 - nie ma czego probowac.",
+        print("No CONTROL frames with a length that is a multiple of 16 - nothing to try.",
               file=sys.stderr)
         return 1
 
-    # --- Faza 1: known-plaintext 44 33 11 11 w dowolnej ramce CONTROL ------
-    print("\n[1] szukam klucza po known-plaintext 44 33 11 11 ...")
+    # --- Phase 1: known-plaintext 44 33 11 11 in any CONTROL frame ---------
+    print("\n[1] searching for the key via known-plaintext 44 33 11 11 ...")
     hits = []
     for off, key in key_windows(blob):
         for s in samples:
@@ -108,15 +108,15 @@ def main() -> int:
                 break
     if hits:
         for off, key, pt in hits[:5]:
-            print(f"  TRAFIENIE @ .so offset 0x{off:04x}")
-            print(f"    klucz : {key.hex()}")
+            print(f"  HIT @ .so offset 0x{off:04x}")
+            print(f"    key   : {key.hex()}")
             print(f"    plain : {pt.hex(' ')}")
         best = hits[0][1]
         verify_and_dump(best, log)
         return 0
 
-    # --- Faza 2: slabsza sygnatura - struktura CAN na wielu ramkach --------
-    print("  brak known-plaintext; probuje sygnatury strukturalnej CAN ...")
+    # --- Phase 2: weaker signature - CAN structure across several frames --
+    print("  no known-plaintext hit; trying the structural CAN signature ...")
     best = None
     best_score = 0
     for off, key in key_windows(blob):
@@ -134,21 +134,21 @@ def main() -> int:
             best = (off, key)
     if best and best_score >= max(2, len(samples) // 2):
         off, key = best
-        print(f"  najlepszy kandydat @ 0x{off:04x} (sygnatura CAN {best_score}/{len(samples)})")
-        print(f"    klucz: {key.hex()}")
+        print(f"  best candidate @ 0x{off:04x} (CAN signature {best_score}/{len(samples)})")
+        print(f"    key: {key.hex()}")
         verify_and_dump(key, log)
         return 0
 
-    print("\nNie znalazlem klucza jako ciaglych 16 bajtow w .so.")
-    print("Klucz jest prawdopodobnie wyliczany albo trzymany jako rozszerzony")
-    print("harmonogram (key schedule). Kolejny krok: uruchomic sama .so na")
-    print("telefonie (ARM64) i wywolac bafangDecry przez JNI.")
+    print("\nNo key found as 16 contiguous bytes in the .so.")
+    print("The key is probably computed or kept as an expanded key schedule.")
+    print("Next step: run the .so itself on the phone (ARM64) and call")
+    print("bafangDecry through JNI.")
     return 2
 
 
 def verify_and_dump(key: bytes, log: Path) -> None:
-    """Odszyfruj probki fixed-key i pokaz, ze wychodza sensowne ramki CAN."""
-    print("\n[weryfikacja] odszyfrowane ramki CONTROL (staly klucz):")
+    """Decrypt fixed-key samples and show that sensible CAN frames come out."""
+    print("\n[verification] decrypted CONTROL frames (fixed key):")
     for f in frames_on(log, CONTROL_HANDLE, "TX", 4) + frames_on(log, CONTROL_HANDLE, "RX", 4):
         if len(f) % 16:
             continue

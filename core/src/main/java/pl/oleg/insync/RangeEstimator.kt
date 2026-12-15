@@ -1,18 +1,18 @@
 package pl.oleg.insync
 
 /**
- * Adaptacyjny szacunek zasięgu: mierzy realne zużycie energii na kilometr
- * z bieżącej jazdy (moc z kontrolera całkowana po czasie, dystans z
- * prędkości) i dzieli przez to pozostałą energię z BMS.
+ * Adaptive range estimate: measures real energy use per kilometre from the
+ * current ride (controller power integrated over time, distance from speed)
+ * and divides the remaining BMS energy by it.
  *
- * Różni się od liczby z kontrolera roweru tym, że:
- *  - uwzględnia, JAK faktycznie jedziesz (wiatr, podjazdy, poziom wspomagania),
- *  - opiera się na pozostałej pojemności z BMS, która już uwzględnia
- *    zużycie ogniw (pojemność wyuczona, nie projektowa).
+ * It differs from the bike controller's figure in that it:
+ *  - accounts for HOW you actually ride (wind, climbs, assist level),
+ *  - uses remaining BMS capacity, which already reflects cell wear
+ *    (learned capacity, not design capacity).
  *
- * Zużycie to średnia wykładnicza z okien co 100 m, więc reaguje na zmianę
- * warunków w ciągu kilkuset metrów, ale nie skacze od pojedynczych ramek.
- * Szacunek pojawia się dopiero po przejechaniu [minDistanceKm].
+ * Consumption is an exponential average of 100 m windows, so it reacts to
+ * changing conditions within a few hundred metres without jumping on single
+ * frames. The estimate appears only after travelling [minDistanceKm].
  */
 class RangeEstimator(
     private val alpha: Double = 0.15,
@@ -29,15 +29,15 @@ class RangeEstimator(
     private var winKm = 0.0
     private var winWh = 0.0
 
-    // Zużycie wyuczone osobno dla poziomów wspomagania 1..5 (indeks 0 = brak danych).
+    // Consumption learned separately for assist levels 1..5 (index 0 = no data).
     private val levelDistKm = DoubleArray(6)
     private val levelWinKm = DoubleArray(6)
     private val levelWinWh = DoubleArray(6)
     private val levelWhPerKm = arrayOfNulls<Double>(6)
 
     /**
-     * Wyuczone zużycie [Wh/km] dla poziomów 1..5 po przejechaniu nimi co najmniej
-     * [minDistanceKm]. Poziomy bez wystarczających danych są pomijane.
+     * Learned consumption [Wh/km] for assist levels 1..5 after riding them for
+     * at least [minDistanceKm]. Levels without enough data are omitted.
      */
     val whPerKmByLevel: Map<Int, Double>
         get() = (1..5).mapNotNull { lvl ->
@@ -45,14 +45,14 @@ class RangeEstimator(
             if (c != null && levelDistKm[lvl] >= minDistanceKm && c in 1.0..40.0) lvl to c else null
         }.toMap()
 
-    /** Zasil próbką: prędkość [km/h], moc z baterii [W], czas [ms], poziom wspomagania 0..5. */
+    /** Feed a sample: speed [km/h], battery power [W], time [ms], assist level 0..5. */
     fun feed(speedKmh: Double, powerW: Double, tsMs: Long, assistLevel: Int = 0) {
         if (lastTs < 0) { lastTs = tsMs; return }
         val dtH = (tsMs - lastTs) / 3_600_000.0
         lastTs = tsMs
-        // przerwa > 30 s (np. utrata połączenia) — nie ekstrapoluj
+        // gap > 30 s (e.g. lost connection) — do not extrapolate
         if (dtH <= 0.0 || dtH > 30.0 / 3600.0) return
-        // postój nie mówi nic o zużyciu na km
+        // standing still says nothing about consumption per km
         if (speedKmh < 1.0) return
         val dKm = speedKmh * dtH
         val dWh = powerW.coerceAtLeast(0.0) * dtH
@@ -76,7 +76,7 @@ class RangeEstimator(
         }
     }
 
-    /** Szacowany zasięg [km] dla pozostałej energii, albo null, gdy za mało danych. */
+    /** Estimated range [km] for the remaining energy, or null when there is too little data. */
     fun estimateKm(remainWh: Double): Double? {
         val c = whPerKm ?: return null
         if (distanceKm < minDistanceKm || c < 1.0 || remainWh <= 0.0) return null

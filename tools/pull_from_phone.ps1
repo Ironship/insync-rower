@@ -1,13 +1,13 @@
 <#
-    Zdejmuje z telefonu dwie rzeczy potrzebne do odtworzenia protokolu roweru:
+    Pulls two things from the phone needed to reverse-engineer the bike protocol:
 
-      1. APK aplikacji INSYNC Bike (wraz ze splitami, jesli sa)
-      2. log btsnoop_hci.log z prawdziwej rozmowy telefon <-> rower
+      1. The INSYNC Bike app APK (with splits, if any)
+      2. btsnoop_hci.log from a real phone <-> bike conversation
 
-    Nic nie instaluje i nic nie zmienia w telefonie poza wlaczeniem
-    debugowania USB, ktore wlaczasz sam.
+    Installs nothing and changes nothing on the phone; you only enable USB
+    debugging yourself.
 
-    Uzycie:
+    Usage:
         .\pull_from_phone.ps1
         .\pull_from_phone.ps1 -Package com.gpstuner.hnf -OutDir ..\capture
 #>
@@ -23,15 +23,15 @@ $ErrorActionPreference = "Stop"
 $adb = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
 if (-not (Test-Path $adb)) {
     $cmd = Get-Command adb -ErrorAction SilentlyContinue
-    if ($cmd) { $adb = $cmd.Source } else { throw "Nie znaleziono adb.exe. Zainstaluj Android platform-tools." }
+    if ($cmd) { $adb = $cmd.Source } else { throw "adb.exe not found. Install Android platform-tools." }
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 
-# adb pisze na stderr rzeczy zupelnie normalne ("daemon not running"),
-# a przy ErrorActionPreference=Stop PowerShell robi z nich blad krytyczny.
-# Ten helper trzyma stderr z dala od potoku i zwraca czyste stdout.
+# adb writes harmless messages to stderr ("daemon not running"), and with
+# ErrorActionPreference=Stop PowerShell turns them into fatal errors.
+# This helper keeps stderr out of the pipeline and returns clean stdout.
 $script:AdbSerial = $null
 function Invoke-Adb {
     $a = @()
@@ -47,14 +47,15 @@ function Invoke-Adb {
     }
 }
 
-Write-Host "`n[1/4] Szukam telefonu..." -ForegroundColor Cyan
+Write-Host "`n[1/4] Looking for a phone..." -ForegroundColor Cyan
 
-# Demon adb czasem pamieta stan sprzed podlaczenia albo sprzed autoryzacji.
-# Restart jest tani, a oszczedza mylacego "nie widze telefonu".
+# The adb daemon sometimes remembers a state from before the cable was plugged
+# in or before authorization. A restart is cheap and avoids a confusing
+# "no phone found".
 Invoke-Adb start-server | Out-Null
 
 function Get-AdbDevices {
-    # Kolumny sa rozdzielone tabulatorem: "<serial>\t<stan>"
+    # Columns are tab-separated: "<serial>\t<state>"
     Invoke-Adb devices | Select-Object -Skip 1 | ForEach-Object {
         if ($_ -match '^(\S+)\s+(\S+)') {
             [pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] }
@@ -77,14 +78,14 @@ $offline = @($all | Where-Object { $_.State -eq 'offline' })
 if ($unauth) {
     Write-Host @"
 
-      Telefon jest podlaczony, ale NIEAUTORYZOWANY ($($unauth[0].Serial)).
+      A phone is connected but UNAUTHORIZED ($($unauth[0].Serial)).
 
-      Spojrz na ekran telefonu - powinno byc okienko
-      "Zezwolic na debugowanie USB?". Zaznacz "Zawsze zezwalaj"
-      i potwierdz, potem uruchom skrypt ponownie.
+      Look at the phone screen - a dialog should ask
+      "Allow USB debugging?". Check "Always allow"
+      and confirm, then run the script again.
 
-      Jesli okienka nie ma: Opcje programisty > "Cofnij autoryzacje
-      debugowania USB", odepnij i podepnij kabel.
+      If there is no dialog: Developer options > "Revoke USB debugging
+      authorizations", then unplug and replug the cable.
 
 "@ -ForegroundColor Yellow
     exit 1
@@ -92,8 +93,8 @@ if ($unauth) {
 if ($offline -and -not $ready) {
     Write-Host @"
 
-      Telefon zglasza sie jako OFFLINE ($($offline[0].Serial)).
-      Zwykle pomaga odpiecie i ponowne podpiecie kabla.
+      The phone reports OFFLINE ($($offline[0].Serial)).
+      Unplugging and replugging the cable usually helps.
 
 "@ -ForegroundColor Yellow
     exit 1
@@ -101,17 +102,17 @@ if ($offline -and -not $ready) {
 if (-not $ready) {
     Write-Host @"
 
-Nie widze zadnego telefonu. Sprawdz po kolei:
-  - kabel USB podlaczony (i obsluguje dane, nie tylko ladowanie)
-  - Ustawienia > Informacje o telefonie > stuknij 7x w "Numer kompilacji"
-  - Opcje programisty > Debugowanie USB = wlaczone
-  - na telefonie potwierdz okienko "Zezwolic na debugowanie USB?"
+No phone found. Check these in order:
+  - USB cable connected (and supports data, not just charging)
+  - Settings > About phone > tap "Build number" 7x
+  - Developer options > USB debugging = on
+  - confirm the "Allow USB debugging?" dialog on the phone
 
 "@ -ForegroundColor Yellow
     exit 1
 }
 if ($ready.Count -gt 1) {
-    Write-Host "      Podlaczono kilka urzadzen; uzywam $($ready[0].Serial)" -ForegroundColor Yellow
+    Write-Host "      Multiple devices connected; using $($ready[0].Serial)" -ForegroundColor Yellow
 }
 $serial = $ready[0].Serial
 $script:AdbSerial = $serial
@@ -119,37 +120,37 @@ $model = (Invoke-Adb shell getprop ro.product.model 2>$null).Trim()
 $rel = (Invoke-Adb shell getprop ro.build.version.release 2>$null).Trim()
 Write-Host "      OK: $serial  $model  (Android $rel)" -ForegroundColor Green
 
-Write-Host "`n[2/4] Szukam zainstalowanej aplikacji $Package..." -ForegroundColor Cyan
+Write-Host "`n[2/4] Looking for the installed app $Package..." -ForegroundColor Cyan
 $paths = Invoke-Adb shell pm path $Package 2>$null | ForEach-Object { ($_ -replace '^package:', '').Trim() } | Where-Object { $_ }
 if (-not $paths) {
-    Write-Host "      Nie znaleziono $Package na tym telefonie." -ForegroundColor Yellow
-    Write-Host "      Lista podobnych pakietow:" -ForegroundColor Yellow
+    Write-Host "      $Package was not found on this phone." -ForegroundColor Yellow
+    Write-Host "      Similar packages:" -ForegroundColor Yellow
     Invoke-Adb shell pm list packages | Select-String -Pattern "gpstuner|insync|bike|ebike|hnf|fischer" | ForEach-Object { "        $_" }
 } else {
     $apkDir = Join-Path $OutDir "apk"
     New-Item -ItemType Directory -Force -Path $apkDir | Out-Null
     foreach ($p in $paths) {
         $name = Split-Path $p -Leaf
-        Write-Host "      pobieram $name" -ForegroundColor Gray
+        Write-Host "      pulling $name" -ForegroundColor Gray
         Invoke-Adb pull $p (Join-Path $apkDir $name) | Out-Null
     }
-    Write-Host "      OK: $($paths.Count) plik(ow) w $apkDir" -ForegroundColor Green
+    Write-Host "      OK: $($paths.Count) file(s) in $apkDir" -ForegroundColor Green
     $ver = (Invoke-Adb shell dumpsys package $Package | Select-String -Pattern "versionName=" | Select-Object -First 1) -replace '.*versionName=', ''
-    if ($ver) { Write-Host "      wersja: $($ver.Trim())" -ForegroundColor Gray }
+    if ($ver) { Write-Host "      version: $($ver.Trim())" -ForegroundColor Gray }
 }
 
 if ($SkipBugreport) {
-    Write-Host "`n[3/4] Pomijam zrzut bugreport (-SkipBugreport)." -ForegroundColor DarkGray
-    Write-Host "`n[4/4] Gotowe. Pliki w: $OutDir" -ForegroundColor Cyan
+    Write-Host "`n[3/4] Skipping the bugreport (-SkipBugreport)." -ForegroundColor DarkGray
+    Write-Host "`n[4/4] Done. Files in: $OutDir" -ForegroundColor Cyan
     exit 0
 }
 
-Write-Host "`n[3/4] Sprawdzam, czy log HCI jest wlaczony..." -ForegroundColor Cyan
+Write-Host "`n[3/4] Checking whether the HCI log is enabled..." -ForegroundColor Cyan
 
-# Klucz tego ustawienia zmienial sie miedzy wersjami Androida, a odlaczony
-# telefon zwraca pustke. Rozrozniamy trzy stany: wlaczony, wylaczony i
-# "nie wiem" - przy trzecim nie blokujemy, bo ostatecznym sedzia i tak jest
-# to, czy log faktycznie znajdzie sie w bugreporcie.
+# The key for this setting has changed between Android versions, and a
+# disconnected phone returns nothing. We distinguish three states: on, off and
+# "unknown" - for the third we do not block, because the final judge is whether
+# the log actually ends up in the bugreport.
 $snoop = $null
 foreach ($key in @('bluetooth_hci_log', 'btsnoop_log_mode', 'bluetooth_btsnoop_enable')) {
     $v = Invoke-Adb shell settings get global $key
@@ -158,43 +159,43 @@ foreach ($key in @('bluetooth_hci_log', 'btsnoop_log_mode', 'bluetooth_btsnoop_e
 }
 
 if ($snoop -in @('1', 'true', 'full', 'filtered')) {
-    Write-Host "      OK: log wlaczony ($snoop)" -ForegroundColor Green
+    Write-Host "      OK: log enabled ($snoop)" -ForegroundColor Green
 } elseif ($null -eq $snoop) {
-    Write-Host "      Nie udalo sie odczytac ustawienia - probuje mimo to." -ForegroundColor Yellow
-    Write-Host "      Jesli logu nie bedzie w bugreporcie, powiem o tym nizej." -ForegroundColor Yellow
+    Write-Host "      Could not read the setting - trying anyway." -ForegroundColor Yellow
+    Write-Host "      If the log is missing from the bugreport, I will say so below." -ForegroundColor Yellow
 } else {
     Write-Host @"
 
-      Log Bluetooth jest WYLACZONY. Bez niego nie odtworzymy protokolu.
+      Bluetooth logging is OFF. Without it we cannot reconstruct the protocol.
 
-      Wlacz go tak:
-        Opcje programisty > "Wlacz dziennik zrzutu HCI Bluetooth" = ON
-        potem WYLACZ i WLACZ Bluetooth (log startuje od nowa)
+      Enable it like this:
+        Developer options > "Enable Bluetooth HCI snoop log" = ON
+        then turn Bluetooth OFF and ON (the log starts fresh)
 
-      Nastepnie, z telefonem przy rowerze:
-        1. wlacz rower
-        2. otworz aplikacje INSYNC i polacz sie
-        3. przejdz WSZYSTKIE poziomy wspomagania, od 0 do maksimum
-        4. zapal i zgas swiatla
-        5. zakrec kolem / przejedz kawalek, zeby predkosc sie zmieniala
-        6. odczekaj pol minuty na postoju
-        7. uruchom ten skrypt ponownie
+      Then, with the phone next to the bike:
+        1. turn on the bike
+        2. open the INSYNC app and connect
+        3. go through ALL assist levels, from 0 to maximum
+        4. turn the lights on and off
+        5. spin the wheel / ride a little so the speed changes
+        6. wait half a minute while stationary
+        7. run this script again
 
-      Krok 3 i 4 sa najwazniejsze - bez nich nie da sie rozpoznac,
-      ktory bajt steruje czym.
+      Steps 3 and 4 matter most - without them we cannot tell which byte
+      controls what.
 
 "@ -ForegroundColor Yellow
     exit 1
 }
 
-Write-Host "`n[4/4] Pobieram bugreport (to trwa 1-3 minuty, nie przerywaj)..." -ForegroundColor Cyan
+Write-Host "`n[4/4] Pulling the bugreport (this takes 1-3 minutes, do not interrupt)..." -ForegroundColor Cyan
 $zip = Join-Path $OutDir "bugreport.zip"
 Invoke-Adb bugreport $zip
 
-if (-not (Test-Path $zip)) { throw "adb bugreport nie utworzyl pliku." }
-Write-Host ("      pobrano {0:N1} MB" -f ((Get-Item $zip).Length / 1MB)) -ForegroundColor Gray
+if (-not (Test-Path $zip)) { throw "adb bugreport did not create the file." }
+Write-Host ("      downloaded {0:N1} MB" -f ((Get-Item $zip).Length / 1MB)) -ForegroundColor Gray
 
-Write-Host "      wypakowuje log bluetooth..." -ForegroundColor Gray
+Write-Host "      extracting the Bluetooth log..." -ForegroundColor Gray
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
 $found = @()
@@ -211,9 +212,9 @@ try {
 if (-not $found) {
     Write-Host @"
 
-      W bugreporcie nie ma logu btsnoop. Najczestsza przyczyna: log
-      wlaczono JUZ PO polaczeniu z rowerem. Wylacz i wlacz Bluetooth,
-      polacz sie z rowerem od nowa, potem uruchom skrypt ponownie.
+      No btsnoop log in the bugreport. The most common cause: logging was
+      enabled AFTER connecting to the bike. Turn Bluetooth off and on,
+      reconnect to the bike, then run the script again.
 
 "@ -ForegroundColor Yellow
     exit 1
@@ -223,6 +224,6 @@ foreach ($f in $found) {
     Write-Host ("      OK: {0} ({1:N0} KB)" -f (Split-Path $f -Leaf), ((Get-Item $f).Length / 1KB)) -ForegroundColor Green
 }
 
-Write-Host "`nGotowe. Wszystko w: $OutDir" -ForegroundColor Cyan
-Write-Host "Nastepny krok:" -ForegroundColor Cyan
+Write-Host "`nDone. Everything is in: $OutDir" -ForegroundColor Cyan
+Write-Host "Next step:" -ForegroundColor Cyan
 Write-Host "  python `"$PSScriptRoot\snoop_decode.py`" `"$($found[0])`"" -ForegroundColor White

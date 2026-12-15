@@ -19,16 +19,16 @@ import android.os.IBinder
 import android.os.Looper
 
 /**
- * Usługa pierwszoplanowa, która jest właścicielem połączenia z rowerem.
+ * Foreground service that owns the connection to the bike.
  *
- * Dzięki temu sesja przeżywa zablokowanie ekranu i schowanie telefonu do
- * kieszeni: Android nie ubija procesu z aktywną usługą pierwszoplanową,
- * a połączenie BLE nie jest przywiązane do cyklu życia ekranu. Stan
- * (telemetria, estymator zasięgu) mieszka tutaj, więc po powrocie do apki
- * kokpit od razu pokazuje aktualne wartości.
+ * This lets the session survive locking the screen and putting the phone in
+ * a pocket: Android does not kill a process with an active foreground service,
+ * and the BLE connection is not tied to the screen lifecycle. State (telemetry,
+ * range estimator) lives here, so when the app returns the cockpit immediately
+ * shows current values.
  *
- * Gdy łącze padnie (zasięg, zakłócenia), usługa sama próbuje połączyć się
- * ponownie z rosnącym odstępem, dopóki użytkownik nie kliknie „Rozłącz".
+ * When the link drops (range, interference), the service retries on its own
+ * with increasing backoff until the user taps "Disconnect".
  */
 class BikeService : Service(), BikeConnection.Listener {
 
@@ -47,7 +47,7 @@ class BikeService : Service(), BikeConnection.Listener {
     private val binder = LocalBinder()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Ekran, jeśli jest podpięty — dostaje te same zdarzenia co usługa. */
+    /** Screen, if bound — receives the same events as the service. */
     @Volatile var ui: BikeConnection.Listener? = null
 
     var connection: BikeConnection? = null
@@ -69,8 +69,8 @@ class BikeService : Service(), BikeConnection.Listener {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val ch = NotificationChannel(CHANNEL, "Połączenie z rowerem", NotificationManager.IMPORTANCE_LOW)
-        ch.description = "Stałe powiadomienie, gdy apka jest połączona z rowerem"
+        val ch = NotificationChannel(CHANNEL, "Bike connection", NotificationManager.IMPORTANCE_LOW)
+        ch.description = "Ongoing notification while the app is connected to the bike"
         ch.setShowBadge(false)
         nm.createNotificationChannel(ch)
     }
@@ -80,29 +80,30 @@ class BikeService : Service(), BikeConnection.Listener {
             ACTION_CONNECT -> {
                 val addr = intent.getStringExtra(EXTRA_ADDRESS)
                 if (addr == null || !BluetoothAdapter.checkBluetoothAddress(addr)) {
-                    onLog("Nieprawidłowy adres roweru")
-                    stopSession("nieprawidłowy adres")
+                    onLog("Invalid bike address")
+                    stopSession("invalid address")
                     return START_NOT_STICKY
                 }
                 val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
                     Manifest.permission.BLUETOOTH_CONNECT else Manifest.permission.BLUETOOTH
                 if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                    onLog("Brak uprawnienia Bluetooth — otwórz aplikację i przyznaj zgodę")
-                    stopSession("brak uprawnienia Bluetooth")
+                    onLog("Bluetooth permission missing — open the app and grant access")
+                    stopSession("Bluetooth permission missing")
                     return START_NOT_STICKY
                 }
                 address = addr
                 wantConnected = true
                 retryDelayMs = 3000L
-                goForeground(build("Łączę z rowerem…", null))
+                goForeground(build("Connecting to bike.", null))
                 connectNow()
             }
-            ACTION_DISCONNECT -> stopSession("na żądanie")
+            ACTION_DISCONNECT -> stopSession("on request")
             null -> {
                 if (!wantConnected) stopSelf()
             }
         }
-        // ponytail: Android odtwarza polecenie z adresem po ubiciu procesu, bez własnego magazynu sesji.
+        // Android redelivers the intent with the address after process death;
+        // no separate session store is needed.
         return if (wantConnected) START_REDELIVER_INTENT else START_NOT_STICKY
     }
 
@@ -132,7 +133,7 @@ class BikeService : Service(), BikeConnection.Listener {
         val addr = address ?: return
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         if (adapter == null || !adapter.isEnabled) {
-            onLog("Bluetooth wyłączony — czekam")
+            onLog("Bluetooth off — waiting")
             scheduleReconnect()
             return
         }
@@ -145,20 +146,20 @@ class BikeService : Service(), BikeConnection.Listener {
     private fun scheduleReconnect() {
         if (!wantConnected) return
         val delay = retryDelayMs
-        onLog("ponowna próba połączenia za ${delay / 1000} s")
+        onLog("retrying connection in ${delay / 1000} s")
         main.postDelayed({ if (wantConnected) connectNow() }, delay)
         retryDelayMs = (retryDelayMs * 2).coerceAtMost(15_000L)
     }
 
     fun setPasAndLight(pasLevelIndex: Int, headlightOn: Boolean, pasNum: Int, sport: Boolean) {
         if (telemetry?.pasIndex?.let { it >= 0 } != true) {
-            onLog("Komenda pominięta — czekam na odczyt wspomagania")
+            onLog("Command skipped — waiting for an assist reading")
             return
         }
         connection?.setPasAndLight(pasLevelIndex, headlightOn, pasNum, if (sport) 1 else 0)
     }
 
-    // --- zdarzenia z połączenia ----------------------------------------------
+    // --- Connection events --------------------------------------------------
 
     override fun onState(state: BikeConnection.State, detail: String?) {
         if (!wantConnected) return
@@ -173,7 +174,7 @@ class BikeService : Service(), BikeConnection.Listener {
             BikeConnection.State.DISCONNECTED -> {
                 telemetry = null
                 range.reset()
-                if (wantConnected) { updateNotification(force = true, title = "Utracono połączenie"); scheduleReconnect() }
+                if (wantConnected) { updateNotification(force = true, title = "Connection lost"); scheduleReconnect() }
             }
             else -> updateNotification(force = true)
         }
@@ -197,7 +198,7 @@ class BikeService : Service(), BikeConnection.Listener {
         ui?.onLog(message)
     }
 
-    // --- powiadomienie -------------------------------------------------------
+    // --- Notification -------------------------------------------------------
 
     private fun updateNotification(force: Boolean, title: String? = null) {
         val now = System.currentTimeMillis()
@@ -207,22 +208,22 @@ class BikeService : Service(), BikeConnection.Listener {
         val text = when (state) {
             BikeConnection.State.READY -> if (t != null) {
                 val rng = when {
-                    t.hasBattery && t.rangeValid -> " · zasięg %.0f km".format(t.rangeKm)
+                    t.hasBattery && t.rangeValid -> " · range %.0f km".format(t.rangeKm)
                     else -> ""
                 }
                 "%.1f km/h · %d %%%s".format(t.speedKmh, t.stateOfChargePercent, rng)
-            } else "Połączono"
+            } else "Connected"
             BikeConnection.State.CONNECTING, BikeConnection.State.DISCOVERING,
-            BikeConnection.State.HANDSHAKE -> "Łączę z rowerem…"
-            BikeConnection.State.DISCONNECTED -> "Rozłączono"
+            BikeConnection.State.HANDSHAKE -> "Connecting to bike…"
+            BikeConnection.State.DISCONNECTED -> "Disconnected"
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIF_ID, build(text, title))
     }
 
     private fun build(text: String, title: String?): Notification {
-        // Rdzeń nie zna ekranu (telefon/zegarek mają inne) — otwieramy to, co
-        // launcher uznaje za główną aktywność pakietu.
+        // The core does not know the screen (phone and watch have separate ones) —
+        // open whatever the launcher considers the package's main activity.
         val launch = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
         val open = PendingIntent.getActivity(
             this, 0, launch,
@@ -239,7 +240,7 @@ class BikeService : Service(), BikeConnection.Listener {
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, "Rozłącz", disconnect).build())
+            .addAction(Notification.Action.Builder(null, "Disconnect", disconnect).build())
             .build()
     }
 

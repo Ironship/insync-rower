@@ -117,7 +117,7 @@ fun MapScreen(s: UiState, controller: MapController) {
     Scaffold(
         topBar = {
             Column {
-                TopAppBar(title = { Text("Mapa zasięgu") })
+                TopAppBar(title = { Text("Range map") })
                 AddressBar(controller, query, onQueryChange = { query = it })
             }
         },
@@ -146,7 +146,7 @@ fun MapScreen(s: UiState, controller: MapController) {
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp),
-                    ) { Text("Moja pozycja") }
+                    ) { Text("My location") }
                 }
             }
 
@@ -205,9 +205,9 @@ fun MapScreen(s: UiState, controller: MapController) {
                 val needPermission = !hasPermission && controller.selectedAddress == null
                 when {
                     needPermission -> InfoCard(
-                        title = "Dostęp do lokalizacji",
-                        text = "Zezwól na lokalizację, aby mapa sama pobrała region wokół Ciebie i pokazywała Twoją pozycję. Możesz też wpisać adres u góry — wyszukiwanie adresu wymaga internetu.",
-                        buttonText = "Zezwól na lokalizację",
+                        title = "Location access",
+                        text = "Allow location access so the map can automatically download the region around you and show your position. You can also enter an address above — address search requires internet.",
+                        buttonText = "Allow location",
                     ) {
                         permissionLauncher.launch(
                             arrayOf(
@@ -217,22 +217,22 @@ fun MapScreen(s: UiState, controller: MapController) {
                         )
                     }
 
-                    state is RegionUiState.Checking -> LoadingCard("Sprawdzam mapę offline…")
+                    state is RegionUiState.Checking -> LoadingCard("Checking offline map…")
 
                     state is RegionUiState.Locating -> LoadingCard(
-                        if (controller.selectedAddress != null) "Przygotowuję mapę…"
-                        else "Ustalanie pozycji GPS…"
+                        if (controller.selectedAddress != null) "Preparing map…"
+                        else "Getting GPS position…"
                     )
 
                     state is RegionUiState.Downloading -> DownloadCard(state.stage, state.progress)
 
-                    state is RegionUiState.TilesPending -> LoadingCard("Przygotowuję kafle mapy offline…")
+                    state is RegionUiState.TilesPending -> LoadingCard("Preparing offline map tiles…")
 
                     state is RegionUiState.Error -> InfoCard(
-                        title = "Nie udało się pobrać mapy",
+                        title = "Could not download the map",
                         text = state.message +
-                            "\n\nMapa pobiera się automatycznie, gdy jest potrzebna; pobieranie wymaga chwilowego połączenia z internetem.",
-                        buttonText = "Spróbuj ponownie",
+                            "\n\nThe map downloads automatically when needed; downloading requires a temporary internet connection.",
+                        buttonText = "Try again",
                     ) { controller.retry() }
 
                     state is RegionUiState.Ready -> RangeLegendCard(controller)
@@ -265,7 +265,7 @@ private fun AddressBar(
                 },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                placeholder = { Text("Wpisz adres…") },
+                placeholder = { Text("Enter an address…") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
                     if (query.isNotBlank()) {
@@ -280,7 +280,7 @@ private fun AddressBar(
                     controller.searchAddress(query)
                 },
                 enabled = query.isNotBlank() && !controller.addressSearching,
-            ) { Text(if (controller.addressSearching) "…" else "Szukaj") }
+            ) { Text(if (controller.addressSearching) "…" else "Search") }
         }
         val sel = controller.selectedAddress
         if (sel != null) {
@@ -299,7 +299,7 @@ private fun AddressBar(
                     focusManager.clearFocus()
                     controller.clearAddress()
                     onQueryChange("")
-                }) { Text("Wróć do GPS") }
+                }) { Text("Back to GPS") }
             }
         }
     }
@@ -329,9 +329,9 @@ private fun DownloadCard(stage: String, progress: Float?) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)),
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text("Pobieram mapę offline", style = MaterialTheme.typography.titleMedium)
+            Text("Downloading offline map", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
-            Text("Mapa pobiera się automatycznie wokół potrzebnego miejsca.", style = MaterialTheme.typography.bodySmall)
+            Text("The map downloads automatically around the area you need.", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))
             Text(stage, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(10.dp))
@@ -390,26 +390,26 @@ private fun RangeLegendCard(controller: MapController) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Zasięg na mapie" + if (active > 0) " · poziom $active" else "",
+                        "Map range" + if (active > 0) " · level $active" else "",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     val summary = when {
-                        waitingGps -> "Ustalanie pozycji GPS…"
+                        waitingGps -> "Getting GPS position…"
                         controller.batteryHasData -> {
                             val source = when {
                                 controller.batteryConnected && controller.batteryFromBms -> "BMS"
-                                controller.batteryConnected -> "kontroler"
-                                else -> "ostatni odczyt"
+                                controller.batteryConnected -> "controller"
+                                else -> "last reading"
                             }
-                            "Bateria %d%% · %d Wh · %s".format(
+                            "Battery %d%% · %d Wh · %s".format(
                                 controller.batteryPct,
                                 controller.batteryEffectiveWh.roundToInt(),
                                 source,
                             )
                         }
 
-                        else -> "Połącz z rowerem, aby zobaczyć zasięg."
+                        else -> "Connect to the bike to see your range."
                     }
                     Text(
                         summary,
@@ -423,7 +423,7 @@ private fun RangeLegendCard(controller: MapController) {
                     onClick = { expanded = !expanded },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) {
-                    Text(if (expanded) "Zwiń" else "Szczegóły", style = MaterialTheme.typography.labelMedium)
+                    Text(if (expanded) "Collapse" else "Details", style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (controller.batteryHasData) {
@@ -466,9 +466,9 @@ private fun RangeLegendCard(controller: MapController) {
                         }
                     }
                 } else if (controller.rangeComputing) {
-                    Text("Liczę obszar zasięgu…", style = MaterialTheme.typography.bodySmall)
+                    Text("Computing range areas…", style = MaterialTheme.typography.bodySmall)
                 } else if (!waitingGps) {
-                    Text("Brak obszaru do pokazania (sprawdź połączenie z rowerem).", style = MaterialTheme.typography.bodySmall)
+                    Text("No range area to show (check the bike connection).", style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (expanded) {
@@ -481,7 +481,7 @@ private fun RangeLegendCard(controller: MapController) {
                 ) {
                 if (sel != null) {
                     Text(
-                        "Punkt startowy: ${sel.displayName}",
+                        "Start point: ${sel.displayName}",
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -490,12 +490,12 @@ private fun RangeLegendCard(controller: MapController) {
                 }
                 if (controller.batteryHasData) {
                     val source = when {
-                        controller.batteryConnected && controller.batteryFromBms -> "BMS (na żywo)"
-                        controller.batteryConnected -> "kontroler / szacunek"
-                        else -> "ostatni odczyt (rower rozłączony)"
+                        controller.batteryConnected && controller.batteryFromBms -> "BMS (live)"
+                        controller.batteryConnected -> "controller / estimate"
+                        else -> "last reading (bike disconnected)"
                     }
                     Text(
-                        "Bateria: %d%% · %d Wh · rezerwa 10%% · %s".format(
+                        "Battery: %d%% · %d Wh · 10%% reserve · %s".format(
                             controller.batteryPct,
                             controller.batteryEffectiveWh.roundToInt(),
                             source,
@@ -515,7 +515,7 @@ private fun RangeLegendCard(controller: MapController) {
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        "Wspomaganie ${r.level}" + if (isActive) " — aktywne" else "",
+                                        "Assist ${r.level}" + if (isActive) " — active" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                                     )
@@ -531,7 +531,7 @@ private fun RangeLegendCard(controller: MapController) {
                     }
                     if (ranges.isNotEmpty() && active == 0) {
                         Text(
-                            "Wspomaganie wyłączone / brak odczytu — aktywny poziom podświetli się po ustawieniu wspomagania w kokpicie.",
+                            "Assist off / no reading — the active level highlights once assist is set in the cockpit.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp),
@@ -539,7 +539,7 @@ private fun RangeLegendCard(controller: MapController) {
                     } else if (ranges.isNotEmpty()) {
                         val factor = controller.effectiveFactor(active)
                         Text(
-                            "Aktywny poziom %d: %.1f Wh/km, %.0f Wh na 100 m podjazdu; bez rekuperacji.".format(
+                            "Active level %d: %.1f Wh/km, %.0f Wh per 100 m of climb; no regen.".format(
                                 active,
                                 controller.batteryBaseWhPerKm * factor,
                                 100.0 * MapController.CLIMB_WH_PER_M * factor,
@@ -551,7 +551,7 @@ private fun RangeLegendCard(controller: MapController) {
                     }
                     if (controller.rangeClipped) {
                         Text(
-                            "Najdłuższy zasięg dochodzi do krawędzi pobranego regionu — mapa sama dociągnie nowy region po przesunięciu pozycji.",
+                            "The longest range reaches the edge of the downloaded region — the map will fetch a new region automatically as your position moves.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(top = 2.dp),
@@ -559,21 +559,21 @@ private fun RangeLegendCard(controller: MapController) {
                     }
                     if (controller.rangeComputing) {
                         Text(
-                            "Przeliczam zasięg…",
+                            "Recomputing range…",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else {
                     Text(
-                        "Połącz z rowerem, aby zobaczyć zasięg. Mapa offline jest gotowa i pobiera się automatycznie wokół potrzebnego miejsca.",
+                        "Connect to the bike to see your range. The offline map is ready and downloads automatically around the area you need.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 }
             }
             Text(
-                "© OpenStreetMap · OpenFreeMap · MapLibre · AWS Terrain Tiles",
+                "© OpenStreetMap contributors · OpenFreeMap · MapLibre · AWS Terrain Tiles",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 modifier = Modifier.padding(top = 2.dp),
@@ -605,7 +605,7 @@ private fun MapLibreView(controller: MapController, modifier: Modifier = Modifie
     if (mapView == null) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Text(
-                "Nie udało się uruchomić mapy: ${creation.second ?: "błąd"}",
+                "Could not start the map: ${creation.second ?: "error"}",
                 color = Color.White,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(24.dp),

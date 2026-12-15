@@ -267,8 +267,8 @@ class MapController(context: Context) {
         val g = graph
         val p = effectivePoint()
         if (m != null && g != null) {
-            // Zapisany styl zawiera datowany URL kafli dostawcy; po tygodniu pakiet
-            // odświeżamy w tle (świeży styl + kafle), poprzednia mapa zostaje widoczna.
+            // The saved style contains a dated provider tile URL; after a week the pack
+            // is refreshed in the background (fresh style + tiles) while the previous map stays visible.
             val stale = m.createdAt > 0 && System.currentTimeMillis() - m.createdAt > STALE_PACK_MS
             val needTiles = styleJson == null || !store.tilesReady || stale
             if (needTiles) {
@@ -306,7 +306,7 @@ class MapController(context: Context) {
         tilesSetupRunning = true
         val needStyle = styleJson == null || forceStyleRefresh
         regionState = RegionUiState.Downloading(
-            if (needStyle) "Pobieram styl mapy…" else "Pobieram kafle mapy offline…", 0f,
+            if (needStyle) "Downloading map style…" else "Downloading offline map tiles…", 0f,
         )
         if (!needStyle) {
             tilesSetupRunning = false
@@ -332,7 +332,7 @@ class MapController(context: Context) {
                     store.tilesReady = false
                     val c = LatLon(m.centerLat, m.centerLon)
                     lastErrorCenter = c
-                    regionState = RegionUiState.Error("Nie udało się pobrać stylu mapy: $msg", c)
+                    regionState = RegionUiState.Error("Failed to download map style: $msg", c)
                 }
             }
         }
@@ -342,7 +342,7 @@ class MapController(context: Context) {
         if (regionState is RegionUiState.Downloading) return
         lastErrorCenter = center
         val radius = suggestedRadiusM()
-        regionState = RegionUiState.Downloading("Pobieram drogi (OpenStreetMap)…", null)
+        regionState = RegionUiState.Downloading("Downloading roads (OpenStreetMap)…", null)
         bg.execute {
             try {
                 val (newGraph, newMeta) = RegionBuilder.build(center.lat, center.lon, radius) { stage ->
@@ -361,7 +361,7 @@ class MapController(context: Context) {
                     styleJson = null
                     clearRange()
                     if (regionState is RegionUiState.Downloading) {
-                        regionState = RegionUiState.Downloading("Pobieram styl mapy…", null)
+                        regionState = RegionUiState.Downloading("Downloading map style…", null)
                     }
                 }
                 val styleText = RegionBuilder.fetchStyleJson()
@@ -374,7 +374,7 @@ class MapController(context: Context) {
                 val msg = t.message ?: t.javaClass.simpleName
                 main.post {
                     lastErrorCenter = center
-                    regionState = RegionUiState.Error("Nie udało się pobrać regionu: $msg", center)
+                    regionState = RegionUiState.Error("Failed to download region: $msg", center)
                 }
             }
         }
@@ -387,7 +387,7 @@ class MapController(context: Context) {
     }
 
     private fun startMapTilesDownload(m: RegionMeta) {
-        regionState = RegionUiState.Downloading("Pobieram kafle mapy offline…", 0f)
+        regionState = RegionUiState.Downloading("Downloading offline map tiles…", 0f)
         try {
             startMapTilesDownloadInner(m)
         } catch (t: Throwable) {
@@ -395,7 +395,7 @@ class MapController(context: Context) {
             val c = LatLon(m.centerLat, m.centerLon)
             lastErrorCenter = c
             regionState = RegionUiState.Error(
-                "Nie udało się pobrać kafli mapy: ${t.message ?: t.javaClass.simpleName}", c,
+                "Failed to download map tiles: ${t.message ?: t.javaClass.simpleName}", c,
             )
         }
     }
@@ -406,7 +406,7 @@ class MapController(context: Context) {
             onProgress = { p ->
                 main.post {
                     if (regionState is RegionUiState.Downloading) {
-                        regionState = RegionUiState.Downloading("Pobieram kafle mapy offline…", p)
+                        regionState = RegionUiState.Downloading("Downloading offline map tiles…", p)
                     }
                 }
             },
@@ -425,7 +425,7 @@ class MapController(context: Context) {
                     store.tilesReady = false
                     val c = LatLon(m.centerLat, m.centerLon)
                     lastErrorCenter = c
-                    regionState = RegionUiState.Error("Nie udało się pobrać kafli mapy: $msg", c)
+                    regionState = RegionUiState.Error("Failed to download map tiles: $msg", c)
                 }
             },
         )
@@ -442,7 +442,7 @@ class MapController(context: Context) {
         addressResults = null
         searchExec.execute {
             try {
-                val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=pl&q=" +
+                val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=en&q=" +
                     URLEncoder.encode(q, "UTF-8")
                 val text = httpGetText(url)
                 val arr = org.json.JSONArray(text)
@@ -458,13 +458,13 @@ class MapController(context: Context) {
                     if (gen != addressSearchGen) return@post
                     addressSearching = false
                     addressResults = list
-                    if (list.isEmpty()) addressError = "Nie znaleziono adresu"
+                    if (list.isEmpty()) addressError = "Address not found"
                 }
             } catch (t: Throwable) {
                 main.post {
                     if (gen != addressSearchGen) return@post
                     addressSearching = false
-                    addressError = "Nie udało się wyszukać adresu (wymaga internetu): ${t.message ?: t.javaClass.simpleName}"
+                    addressError = "Address search failed (requires internet): ${t.message ?: t.javaClass.simpleName}"
                     addressResults = null
                 }
             }
@@ -562,7 +562,7 @@ class MapController(context: Context) {
         if (changed) requestRangeRecompute()
     }
 
-    /** Mnożnik zużycia poziomu względem modelu bazowego: wyuczony per poziom, gdy dostępny. */
+    /** Assist-level consumption multiplier relative to the base model: learned per level when available. */
     fun effectiveFactor(level: Int): Double {
         val lvl = level.coerceIn(1, 5)
         val learned = batteryLevelWh[lvl]
@@ -655,8 +655,8 @@ class MapController(context: Context) {
         rangeComputing = true
         val gen = ++rangeGeneration
         val factors = DoubleArray(levels) { effectiveFactor(it + 1) }
-        // Strefy muszą być zagnieżdżone: wymuś niemalejące mnożniki (wyuczone wartości
-        // z szumu jazdy mogłyby inaczej odwrócić kolejność sąsiednich poziomów).
+        // Zones must be nested: enforce non-decreasing multipliers (learned values from
+        // ride noise could otherwise reverse the order of adjacent levels).
         for (i in 1 until levels) {
             if (factors[i] < factors[i - 1]) factors[i] = factors[i - 1]
         }
@@ -742,8 +742,8 @@ class MapController(context: Context) {
         } catch (t: Throwable) {
             Log.e(TAG, "map style load failed", t)
             styleReady = false
-            // Uszkodzony zapisany styl nie może wiecznie blokować mapy: odrzuć go
-            // i pozwól automatycznemu pobraniu podmienić go na świeży.
+            // A corrupted saved style must not block the map forever: reject it
+            // and let the automatic download replace it with a fresh one.
             styleJson = null
             store.tilesReady = false
             evaluateRegion()
@@ -959,9 +959,9 @@ class MapController(context: Context) {
         const val RESERVE_FRACTION = 0.10
         const val DEFAULT_WH_PER_KM = 9.0
 
-        // 10S5P: nominalnie 36 V (3,6 V/ogniwo). Gdy BMS nie raportuje energii,
-        // procent z kontrolera przeliczamy na wyuczoną pojemność pakietu (fullAh);
-        // bez niej przyjmujemy projektowe 10 Ah x 36 V.
+        // 10S5P: nominal 36 V (3.6 V per cell). When the BMS does not report energy,
+        // convert the controller percentage using the learned pack capacity (fullAh);
+        // without it, assume the design 10 Ah x 36 V.
         const val NOMINAL_VOLTAGE = 36.0
         const val DEFAULT_PACK_WH = 360.0
         const val STALE_PACK_MS = 7L * 24L * 3600L * 1000L

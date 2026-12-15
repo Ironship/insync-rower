@@ -3,39 +3,39 @@ package pl.oleg.insync
 import java.util.UUID
 
 /**
- * Protokół Bafang CAN tunelowany przez BLE (mostek PairLink).
+ * Bafang CAN protocol tunneled over BLE (PairLink bridge).
  *
- * Ten plik zawiera wyłącznie czystą logikę: budowanie ramek, składanie klucza
- * dynamicznego, parsowanie telemetrii i budowanie komend sterujących. Nie ma
- * tu Androida ani wywołań natywnych, dzięki czemu całość jest testowalna na
- * zwykłej JVM. Warstwa BLE i szyfrowanie (NativeHelper) żyją osobno.
+ * This file contains pure logic only: frame building, dynamic key assembly,
+ * telemetry parsing and control command building. There is no Android code or
+ * native call here, so everything can be tested on a plain JVM. The BLE layer
+ * and encryption (NativeHelper) live separately.
  *
- * Wszystkie stałe i skalowania pochodzą z dekompilacji com.pairlink.lib.
- * Szczegóły i numery linii: docs/PROTOKOL.md.
+ * All constants and scalings come from the decompiled com.pairlink.lib.
+ * Details and line numbers: docs/PROTOCOL.md.
  */
 object BafangProtocol {
 
-    // --- UUID usługi i charakterystyk (com.pairlink.lib.PlBleService) -------
+    // --- Service and characteristic UUIDs (com.pairlink.lib.PlBleService) ---
     val SERVICE: UUID = UUID.fromString("49d554a6-76b1-11e9-8f9e-2a86e4085a59")
-    val CHAR_CAN_TX: UUID = UUID.fromString("49d5571c-76b1-11e9-8f9e-2a86e4085a59") // telefon -> rower
-    val CHAR_CAN_RX: UUID = UUID.fromString("49d5571d-76b1-11e9-8f9e-2a86e4085a59") // rower -> telefon
+    val CHAR_CAN_TX: UUID = UUID.fromString("49d5571c-76b1-11e9-8f9e-2a86e4085a59") // phone -> bike
+    val CHAR_CAN_RX: UUID = UUID.fromString("49d5571d-76b1-11e9-8f9e-2a86e4085a59") // bike -> phone
     val CHAR_CAN_FW: UUID = UUID.fromString("49d55ce4-76b1-11e9-8f9e-2a86e4085a59") // OTA
     val CHAR_CAN_CONTROL: UUID = UUID.fromString("49d55e56-76b1-11e9-8f9e-2a86e4085a59")
     val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-    // --- stałe protokołu ---------------------------------------------------
-    const val AN: Byte = 0x13                 // nagłówek komendy aplikacji (aN = 19)
-    const val CAN_SET_NAME: Byte = 0x10       // = 16, kod komendy zapisu ustawień
+    // --- Protocol constants ------------------------------------------------
+    const val AN: Byte = 0x13                 // app command header (aN = 19)
+    const val CAN_SET_NAME: Byte = 0x10       // = 16, settings write command code
     const val CAN_RAND1: Byte = 0x01
     const val KEY_FIXED = 1
     const val KEY_DYNAMIC = 0
 
-    /** Ziarno handshake: PlBleService.dyncRand1 = {68, 51, 17, 17}. */
+    /** Handshake seed from PlBleService.dyncRand1 = {68, 51, 17, 17}. */
     val DYNC_RAND1 = byteArrayOf(0x44, 0x33, 0x11, 0x11)
 
     /**
-     * Tablice mapujące indeks poziomu wspomagania na wartość wysyłaną do
-     * kontrolera. Indeks 0 = WALK, 1 = wyłączone, dalej kolejne poziomy.
+     * Tables mapping the assist level index to the value sent to the
+     * controller. Index 0 = WALK, 1 = off, then the successive assist levels.
      * PlBleService.PAS_NUM_3/4/5/9.
      */
     val PAS_NUM_3 = intArrayOf(6, 0, 12, 2, 3)
@@ -50,17 +50,17 @@ object BafangProtocol {
         else -> PAS_NUM_5
     }
 
-    // --- handshake ---------------------------------------------------------
+    // --- Handshake ---------------------------------------------------------
 
-    /** Krok 1: pierwsza komenda handshake, wysyłana na kanał CONTROL. */
+    /** Step 1: first handshake command, sent on the CONTROL channel. */
     fun handshakeHello(): ByteArray = genCmd(CAN_RAND1, DYNC_RAND1)
 
-    /** Krok 3: potwierdzenie po zbudowaniu klucza dynamicznego. */
+    /** Step 3: confirmation after building the dynamic key. */
     fun handshakeConfirm(): ByteArray = genCmd(0x08, null)
 
     /**
-     * gen_cmd_encry: [cmd, dane...]. Jeden bajt komendy, potem opcjonalny
-     * ładunek. Szyfrowanie dokłada warstwa transportu.
+     * gen_cmd_encry: [cmd, data...]. One command byte, then an optional
+     * payload. Encryption is added by the transport layer.
      */
     fun genCmd(cmd: Byte, payload: ByteArray?): ByteArray {
         if (payload == null || payload.isEmpty()) return byteArrayOf(cmd)
@@ -71,22 +71,22 @@ object BafangProtocol {
     }
 
     /**
-     * Zbuduj 16-bajtowy klucz dynamiczny z ziarna wysłanego w hello oraz
-     * odpowiedzi roweru na handshake. Przeplot z PlBleService (linie
-     * 4560-4575):
+     * Build the 16-byte dynamic key from the seed sent in hello and the bike's
+     * handshake response. Interleaving from PlBleService (lines 4560-4575):
      *
      *   for i in 0..3:
-     *     key[3i]   = seed[i]        // 4 bajty wysłane w komendzie hello
+     *     key[3i]   = seed[i]        // 4 bytes sent in the hello command
      *     key[3i+1] = resp[1+i]
      *     key[3i+2] = resp[5+i]
      *   key[12..15] = 0x55, 0xAA, resp[9], resp[10]
      *
-     * UWAGA: ziarno (dyncRand1) jest losowane per sesja i wysyłane w hello —
-     * NIE jest stałą. Klucz musi używać dokładnie tych bajtów, które poszły
-     * w hello. Na żywo wysyłamy [DYNC_RAND1] i tu też je podajemy; przy
-     * odtwarzaniu cudzego logu trzeba podać ziarno przechwycone z jego hello.
+     * NOTE: the seed (dyncRand1) is randomized per session and sent in hello;
+     * it is NOT a fixed constant. The key must use exactly the bytes that were
+     * sent in hello. On a live connection we send [DYNC_RAND1] and pass the same
+     * bytes here; when replaying a captured log, pass the seed captured from
+     * that log's hello command.
      *
-     * @return 16-bajtowy klucz albo null, gdy odpowiedź nie pasuje.
+     * @return 16-byte key, or null when the response does not match.
      */
     fun buildDynamicKey(resp: ByteArray, seed: ByteArray = DYNC_RAND1): ByteArray? {
         if (resp.size < 11 || resp[0].toInt() != 2 || seed.size < 4) return null
@@ -103,18 +103,18 @@ object BafangProtocol {
         return key
     }
 
-    // --- komendy sterujące -------------------------------------------------
+    // --- Control commands --------------------------------------------------
 
     /**
-     * Komenda ustawiająca jednocześnie poziom wspomagania i światła
-     * (PlBleService access$1400 / linia 2694). Wysyłana na kanał danych (TX).
+     * Command that sets the assist level and headlight together
+     * (PlBleService access$1400 / line 2694). Sent on the data channel (TX).
      *
-     * @param pasLevelIndex indeks w tablicy pasTable(pasNum): 0 = WALK,
-     *        1 = wyłączone, 2.. kolejne poziomy wspomagania.
-     * @param headlightOn  światło włączone (true) / wyłączone (false).
-     * @param pasNum       liczba poziomów wspomagania roweru (zwykle 5).
-     * @param sportEco     0 = ECO, 1 = SPORT (górne 4 bity pierwszego bajtu).
-     * @param clsSingleMile bajt "cls single mile" — przekazywany bez zmian.
+     * @param pasLevelIndex index in the pasTable(pasNum) array: 0 = WALK,
+     *        1 = off, 2.. successive assist levels.
+     * @param headlightOn  headlight on (true) / off (false).
+     * @param pasNum       number of assist levels on the bike (usually 5).
+     * @param sportEco     0 = ECO, 1 = SPORT (high nibble of the first byte).
+     * @param clsSingleMile "cls single mile" byte — passed through unchanged.
      */
     fun buildSetPasAndLight(
         pasLevelIndex: Int,
@@ -138,16 +138,16 @@ object BafangProtocol {
         )
     }
 
-    // --- parsowanie telemetrii ---------------------------------------------
+    // --- Telemetry parsing -------------------------------------------------
 
     /**
-     * Zaktualizuj [t] jedną odszyfrowaną ramką CAN.
+     * Update [t] from one decrypted CAN frame.
      *
-     * Ramka: [node, b1, cmd, sub, dlc, d0..d7]. Interesują nas ramki
-     * telemetrii od kontrolera: cmd (bajt 2) i sub (bajt 3) razem tworzą
-     * identyfikator grupy pól. Dane zaczynają się od bajtu 5.
+     * Frame: [node, b1, cmd, sub, dlc, d0..d7]. We are interested in telemetry
+     * frames from the controller: cmd (byte 2) and sub (byte 3) together form
+     * the field group id. Data starts at byte 5.
      *
-     * @return true, jeśli ramka była rozpoznaną telemetrią.
+     * @return true if the frame was recognized telemetry.
      */
     fun parseFrame(t: Telemetry, frame: ByteArray): Boolean {
         if (frame.size < 6) return false
@@ -158,24 +158,24 @@ object BafangProtocol {
         fun le16(i: Int): Int = d(i) or (d(i + 1) shl 8)
 
         when (group) {
-            0x3201 -> { // prędkość / prąd / napięcie / temperatury
+            0x3201 -> { // speed / current / voltage / temperatures
                 t.speedKmh = le16(0) * 0.01
                 t.currentA = le16(2) * 0.01
                 t.voltageV = le16(4) * 0.01
                 t.hasLive = true
             }
-            0x3200 -> { // bateria % / przebieg / kadencja / zasięg (PlBleService 1020, 1683, 1691)
+            0x3200 -> { // battery % / trip / cadence / range (PlBleService 1020, 1683, 1691)
                 t.batteryPercent = d(0)
                 t.tripKm = le16(1) * 0.01        // numArr[6]|numArr[7]<<8
                 t.cadenceRpm = d(3)              // numArr[8]
-                // 0xFFFF = kontroler nie ma jeszcze szacunku (np. postój po
-                // włączeniu) — na żywo pokazywał się jako "655 km".
+                // 0xFFFF = the controller has no estimate yet (e.g. stopped
+                // right after power-on) — live it showed up as "655 km".
                 val rawRange = le16(6)           // numArr[11]|numArr[12]<<8
                 t.rangeValid = rawRange != 0xFFFF
                 t.rangeKm = if (t.rangeValid) rawRange * 0.01 else 0.0
                 t.hasBattery = true
             }
-            0x3206 -> { // poziom wspomagania (surowa wartość kontrolera)
+            0x3206 -> { // assist level (raw controller value)
                 t.pasRaw = d(0)
             }
             0x320c -> {
@@ -186,8 +186,8 @@ object BafangProtocol {
             0x3202 -> { // boost / walking
                 t.boost = d(0)
             }
-            // --- BMS (węzeł baterii); offsety z PlBleService 1330-1350, 1723-1770 ---
-            0x3400 -> { // pojemność pełna/pozostała, %, SOH
+            // --- BMS (battery node); offsets from PlBleService 1330-1350, 1723-1770 ---
+            0x3400 -> { // full/remaining capacity, %, SOH
                 if (frame.size < 12) return false
                 t.bmsFullMah = le16(0)
                 t.bmsRemainMah = le16(2)
@@ -196,19 +196,19 @@ object BafangProtocol {
                 t.bmsSoh = d(6)
                 t.hasBms = true
             }
-            0x3401 -> { // prąd (ze znakiem), napięcie, temperatura (offset -40)
+            0x3401 -> { // signed current, voltage, temperature (offset -40)
                 if (frame.size < 10) return false
                 t.bmsCurrentA = le16(0).toShort() * 0.01
                 t.bmsVoltageV = le16(2) * 0.01
                 t.bmsTempC = d(4) - 40
             }
-            0x6400 -> { // ogniwa w szeregu / równolegle, pojemność projektowa
+            0x6400 -> { // series / parallel cells, design capacity
                 if (frame.size < 9) return false
                 t.bmsSeries = d(0)
                 t.bmsParallel = d(1)
                 t.bmsDesignMah = le16(2)
             }
-            0x6401 -> { // licznik cykli, odstępy ładowania (h)
+            0x6401 -> { // cycle counter, charging intervals (h)
                 if (frame.size < 11) return false
                 t.bmsCycles = le16(0)
             }
@@ -218,15 +218,15 @@ object BafangProtocol {
     }
 }
 
-/** Bieżący stan telemetrii roweru — pola wypełniane w miarę napływu ramek. */
+/** Current bike telemetry state — fields filled in as frames arrive. */
 class Telemetry {
     var speedKmh: Double = 0.0
     var currentA: Double = 0.0
     var voltageV: Double = 0.0
     var batteryPercent: Int = 0
-    var rangeKm: Double = 0.0      // szacowany zasięg z kontrolera
-    var rangeValid: Boolean = false // false, gdy kontroler przysłał 0xFFFF (brak szacunku)
-    var tripKm: Double = 0.0       // przebieg bieżącej trasy
+    var rangeKm: Double = 0.0      // estimated range from the controller
+    var rangeValid: Boolean = false // false when the controller sent 0xFFFF (no estimate)
+    var tripKm: Double = 0.0       // current trip distance
     var cadenceRpm: Int = 0
     var pasRaw: Int = -1
     var pasNum: Int = 5
@@ -236,17 +236,17 @@ class Telemetry {
     var hasBattery: Boolean = false
 
     // BMS
-    var bmsFullMah: Int = 0        // pojemność wyuczona (pełna) — maleje z wiekiem
+    var bmsFullMah: Int = 0        // learned (full) capacity — decreases with age
     var bmsRemainMah: Int = 0
     var bmsRelPercent: Int = 0
     var bmsAbsPercent: Int = 0
-    var bmsSoh: Int = 0            // zdrowie baterii w %
+    var bmsSoh: Int = 0            // battery health in %
     var bmsCurrentA: Double = 0.0
     var bmsVoltageV: Double = 0.0
     var bmsTempC: Int = 0
-    var bmsSeries: Int = 0         // ogniw w szeregu (10 -> pakiet 36 V)
+    var bmsSeries: Int = 0         // series cells (10 -> 36 V pack)
     var bmsParallel: Int = 0
-    var bmsDesignMah: Int = 0      // pojemność projektowa
+    var bmsDesignMah: Int = 0      // design capacity
     var bmsCycles: Int = 0
     var hasBms: Boolean = false
 
@@ -259,9 +259,9 @@ class Telemetry {
             else -> batteryPercent
         }
 
-    /** Napięcie nominalne pakietu: 3,6 V na ogniwo w szeregu (36 V dla 10S). */
+    /** Nominal pack voltage: 3.6 V per series cell (36 V for 10S). */
     val nominalV: Double get() = if (bmsSeries > 0) bmsSeries * 3.6 else 36.0
 
-    /** Pozostała energia w Wh, z pozostałej pojemności BMS i napięcia nominalnego. */
+    /** Remaining energy in Wh, from remaining BMS capacity and nominal voltage. */
     val remainWh: Double get() = bmsRemainMah / 1000.0 * nominalV
 }

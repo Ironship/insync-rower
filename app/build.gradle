@@ -4,8 +4,8 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-// Podpis release brany z pliku keystore, jeśli istnieje (poza repozytorium).
-// Bez niego budujemy tylko debug — w zupełności wystarcza do testów.
+// Release signing comes from a keystore file, if present (outside the repository).
+// Without it we build debug only — which is enough for testing.
 def keystoreFile = rootProject.file('release.keystore')
 def keystorePropsFile = rootProject.file('keystore.properties')
 def keystoreProps = new Properties()
@@ -62,13 +62,13 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.activity:activity-ktx:1.10.1'
 
-    // UI: Jetpack Compose + Material 3 (dynamiczny kolor systemu)
+    // UI: Jetpack Compose + Material 3 (dynamic system color)
     implementation platform('androidx.compose:compose-bom:2025.06.01')
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.activity:activity-compose:1.10.1'
 
-    // Darmowe mapy offline (MapLibre Native + kafle OpenFreeMap)
+    // Free offline maps (MapLibre Native + OpenFreeMap tiles)
     implementation 'org.maplibre.gl:android-sdk:11.13.5'
 }

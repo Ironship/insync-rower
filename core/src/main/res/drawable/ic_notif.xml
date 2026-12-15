@@ -4,8 +4,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Jednobarwna sylwetka: obręcz + błyskawica. Używana przez ikony
-         tematyczne Androida 13+ i jako mała ikona powiadomienia. -->
+    <!-- Monochrome silhouette: rim + lightning bolt. Used by Android 13+
+         themed icons and as the small notification icon. -->
     <path
         android:strokeColor="#FFFFFF"
         android:strokeWidth="6"

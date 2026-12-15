@@ -21,7 +21,7 @@
 
         <uses-library android:name="com.google.android.wearable" android:required="true" />
 
-        <!-- Samodzielna apka na zegarek: nie wymaga aplikacji na telefonie -->
+        <!-- Standalone watch app: does not require a phone app -->
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
 
         <activity

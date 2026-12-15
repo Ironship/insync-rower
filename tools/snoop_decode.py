@@ -585,29 +585,29 @@ def identify_drive(adv: Advertisement) -> list[str]:
                 variant = "Continental AC01"
             elif m.endswith("02ac") or "02ac" in m:
                 variant = "Continental AC02"
-        verdicts.append(f"{variant}  (nazwa urzadzenia CEBS)")
+        verdicts.append(f"{variant}  (device name CEBS)")
     if name.startswith("TEASI CORE"):
-        verdicts.append("Teasi Core  (nazwa urzadzenia)")
+        verdicts.append("Teasi Core  (device name)")
     if name.startswith("INSPIDER") or name.startswith("INPOWER"):
-        verdicts.append("czujnik Rotor  (nazwa urzadzenia)")
+        verdicts.append("Rotor sensor  (device name)")
 
     for m in adv.mfr:
         if "5000401f" in m:
-            verdicts.append("Bafang  (dane producenta 5000401f)")
+            verdicts.append("Bafang  (manufacturer data 5000401f)")
 
     # TranzX advertises no vendor code - it is recognised by name plus the
     # standard Device Information service.
     if name == "E-BIKE" and any(u.startswith("0000180a") or u == "180a" for u in uuids):
-        verdicts.append("TranzX  (nazwa E-BIKE + usluga 180a)")
+        verdicts.append("TranzX  (name E-BIKE + service 180a)")
 
     is_gpst = any(u.startswith("000080") for u in uuids)
     if is_gpst:
-        verdicts.append("protokol GPS Tuner (GPST)  - marke niesie drugi UUID")
+        verdicts.append("GPS Tuner protocol (GPST)  - the brand is carried by the second UUID")
     for u in uuids:
         vid = format_vendor_id(u)
         for prefix, brand in GPST_VENDORS:
             if vid.startswith(prefix):
-                verdicts.append(f"{brand}  (kod producenta '{vid[:4]}' z {u})")
+                verdicts.append(f"{brand}  (vendor code '{vid[:4]}' from {u})")
                 break
 
     return verdicts
@@ -615,26 +615,26 @@ def identify_drive(adv: Advertisement) -> list[str]:
 
 def report_advertisements(adverts: dict[str, Advertisement], out=sys.stdout) -> None:
     print("\n" + "=" * 78, file=out)
-    print("ROZGLOSZENIA BLE  -  jakie urzadzenia byly w zasiegu", file=out)
+    print("BLE ADVERTISEMENTS  -  which devices were in range", file=out)
     print("=" * 78, file=out)
     if not adverts:
-        print("  Brak pakietow rozgloszeniowych w tym zrzucie.", file=out)
-        print("  (Log zaczal sie juz po skanowaniu - to nie blad, samo", file=out)
-        print("   rozpoznanie napedu wymaga zapisu od momentu skanowania.)", file=out)
+        print("  No advertising packets in this capture.", file=out)
+        print("  (The log started after scanning - not an error; naming the", file=out)
+        print("   drive system requires a capture that starts before scanning.)", file=out)
         return
 
     ranked = sorted(adverts.values(), key=lambda a: -len(identify_drive(a)))
     for a in ranked:
         verdicts = identify_drive(a)
-        star = "  <== ROWER" if verdicts else ""
-        print(f"\n  {a.addr}   {a.name or '(bez nazwy)'}   rssi={a.rssi}   x{a.count}{star}", file=out)
+        star = "  <== BIKE" if verdicts else ""
+        print(f"\n  {a.addr}   {a.name or '(unnamed)'}   rssi={a.rssi}   x{a.count}{star}", file=out)
         if a.uuids:
             for u in a.uuids:
-                print(f"      usluga {describe_uuid(u)}", file=out)
+                print(f"      service {describe_uuid(u)}", file=out)
         for m in a.mfr:
-            print(f"      dane producenta {m}", file=out)
+            print(f"      manufacturer data {m}", file=out)
         for v in verdicts:
-            print(f"      ROZPOZNANO: {v}", file=out)
+            print(f"      RECOGNIZED: {v}", file=out)
 
 
 def score_connection(chars, handle_uuid, services, streams) -> float:
@@ -729,10 +729,10 @@ def main() -> int:
         # Identification only needs advertising, so this is still useful.
         report_advertisements(adverts)
         print(
-            "\nBrak ruchu ATT w tym zrzucie - aplikacja nie byla polaczona z\n"
-            "rowerem albo log wlaczono po polaczeniu. Do rozpoznania napedu\n"
-            "powyzsze rozgloszenia moga wystarczyc; do odczytania znaczenia\n"
-            "bajtow potrzebna jest sesja z polaczeniem.",
+            "\nNo ATT traffic in this capture - the app was not connected to\n"
+            "the bike, or the log was started after connecting. The ads above\n"
+            "may be enough to name the drive system; decoding the meaning of\n"
+            "the bytes requires a session with a connection.",
             file=sys.stderr,
         )
         return 0 if adverts else 1

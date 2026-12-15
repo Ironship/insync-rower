@@ -2,10 +2,10 @@ package pl.oleg.insync
 
 import com.pairlink.lib.NativeHelper
 
-/** Jedna ramka wartości z zapisanego logu (wyeksportowanego do CSV). */
+/** One value-carrying frame from a saved log (exported to CSV). */
 data class LogFrame(val uuid: String, val isRx: Boolean, val bytes: ByteArray)
 
-/** Wynik odtworzenia sesji z logu — używany do weryfikacji protokołu. */
+/** Result of replaying a session from a log — used to verify the protocol. */
 class ReplayReport {
     var controlFrames = 0
     var handshakeResponseSeen = false
@@ -23,34 +23,34 @@ class ReplayReport {
     val diag = ArrayList<String>()
 
     fun summary(): String = buildString {
-        appendLine("ramki CONTROL:            $controlFrames")
-        appendLine("odpowiedź handshake:      ${if (handshakeResponseSeen) "TAK" else "nie"}")
-        appendLine("klucz dynamiczny:         ${if (dynamicKeySet) "ustawiony" else "NIE"}")
+        appendLine("CONTROL frames:           $controlFrames")
+        appendLine("handshake response:       ${if (handshakeResponseSeen) "YES" else "no"}")
+        appendLine("dynamic key:              ${if (dynamicKeySet) "set" else "NO"}")
         if (dynamicKeySet) appendLine("  = $dynamicKeyHex")
-        appendLine("ramki RX (surowe):        $rxFrames")
-        appendLine("ramki CAN po deszyfr.:    $canFramesParsed")
-        appendLine("rozpoznana telemetria:    $telemetryFrames")
-        if (maxSpeed > 0) appendLine("maks. prędkość:           %.1f km/h".format(maxSpeed))
-        if (maxBattery >= 0) appendLine("bateria:                  $minBattery–$maxBattery %")
-        if (maxVoltage > 0) appendLine("napięcie:                 %.1f–%.1f V".format(minVoltage, maxVoltage))
+        appendLine("RX frames (raw):          $rxFrames")
+        appendLine("CAN frames decrypted:     $canFramesParsed")
+        appendLine("telemetry frames:         $telemetryFrames")
+        if (maxSpeed > 0) appendLine("max speed:                %.1f km/h".format(maxSpeed))
+        if (maxBattery >= 0) appendLine("battery:                  $minBattery–$maxBattery %")
+        if (maxVoltage > 0) appendLine("voltage:                  %.1f–%.1f V".format(minVoltage, maxVoltage))
         appendLine()
-        appendLine("--- próbki odszyfrowanych ramek CAN ---")
+        appendLine("--- sample decrypted CAN frames ---")
         samples.take(12).forEach { appendLine(it) }
         if (diag.isNotEmpty()) {
             appendLine()
-            appendLine("--- diagnostyka RX ---")
+            appendLine("--- RX diagnostics ---")
             diag.forEach { appendLine(it) }
         }
     }
 }
 
 /**
- * Odtwarza sesję z listy ramek dokładnie tak, jak robiłoby to połączenie na
- * żywo: CONTROL rozszyfrowuje kluczem stałym i buduje z odpowiedzi klucz
- * dynamiczny, kanał RX rozszyfrowuje kluczem dynamicznym i parsuje jako CAN.
+ * Replays a session from a list of frames exactly as a live connection would:
+ * CONTROL is decrypted with the fixed key and the response yields the dynamic
+ * key; the RX channel is decrypted with the dynamic key and parsed as CAN.
  *
- * Jeśli to przejdzie na prawdziwym logu, mamy dowód, że biblioteka .so,
- * handshake i parser są poprawne — bez wsiadania na rower.
+ * If this works on a real log, it proves the .so library, the handshake and
+ * the parser are correct — without getting on the bike.
  */
 object LogReplay {
 
@@ -68,7 +68,7 @@ object LogReplay {
                     r.controlFrames++
                     val pt = native.bafangDecry(f.bytes, f.bytes.size, BafangProtocol.KEY_FIXED) ?: continue
                     if (r.diag.size < 20) r.diag.add("CTRL ${if (f.isRx) "RX" else "TX"} dec: ${pt.hex()}")
-                    // Hello (cmd 0x01) niesie ziarno klucza — przechwyć je.
+                    // Hello (cmd 0x01) carries the key seed — capture it.
                     if (!f.isRx && pt.size >= 5 && pt[0].toInt() == 1) {
                         seed = pt.copyOfRange(1, 5)
                     }
@@ -87,8 +87,8 @@ object LogReplay {
                 f.isRx && f.uuid.equals(BafangProtocol.CHAR_CAN_RX.toString(), true) -> {
                     r.rxFrames++
                     if (!dynamicReady || f.bytes.size % 16 != 0) continue
-                    // Oryginał wywołuje setDynamicKey przed KAŻDYM decrypt — powtarzamy to.
-                    // Dane to strumień ramek CAN dopełniony zerami (nie PKCS) → NoPadding.
+                    // The original calls setDynamicKey before EVERY decrypt — mirror that.
+                    // Data is a stream of CAN frames zero-padded to the block size (not PKCS) -> NoPadding.
                     dynKey?.let { native.setDynamicKey(it) }
                     val bytes = native.bafangDecryNoPadding(f.bytes, f.bytes.size, BafangProtocol.KEY_DYNAMIC) ?: continue
                     var i = 0
@@ -124,7 +124,7 @@ object LogReplay {
         return r
     }
 
-    /** Wczytaj ramki z CSV wyeksportowanego przez tools/snoop_decode.py --csv. */
+    /** Load frames from a CSV exported by tools/snoop_decode.py --csv. */
     fun parseCsv(text: String): List<LogFrame> {
         val out = ArrayList<LogFrame>()
         val lines = text.lineSequence().iterator()

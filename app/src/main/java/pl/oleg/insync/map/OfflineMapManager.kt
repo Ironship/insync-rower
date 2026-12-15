@@ -149,14 +149,14 @@ class OfflineMapManager(private val context: Context) {
 
                     override fun onError(error: OfflineRegionError) {
                         errorCount++
-                        lastError = "błąd kafli: ${error.reason} ${error.message}".trim()
+                        lastError = "tile error: ${error.reason} ${error.message}".trim()
                         if (errorCount > 200 && !finished) {
                             fail(lastError)
                         }
                     }
 
                     override fun mapboxTileCountLimitExceeded(limit: Long) {
-                        fail("przekroczono limit kafli offline ($limit)")
+                        fail("offline tile limit exceeded ($limit)")
                     }
                 })
                 region.setDownloadState(OfflineRegion.STATE_ACTIVE)

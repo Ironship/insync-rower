@@ -5,20 +5,20 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Szyfrowanie transportu Bafang/PairLink — czysta implementacja w Javie,
- * bez biblioteki natywnej.
+ * Bafang/PairLink transport encryption — a pure Java implementation with no
+ * native library.
  *
- * Dawniej ta klasa była mostem JNI do libnative-lib.so (arm64). Biblioteka
- * robiła zwykłe AES-128-ECB z dwoma kluczami; jej klucz stały składał się w
- * kodzie do ciągu ASCII "bafangOTAcontrol". Odtworzenie tego pozwala liczyć
- * to samo standardowym AES z javax.crypto — dzięki czemu apka działa też na
- * 32-bitowym Wear OS (Pixel Watch 3), gdzie 64-bitowej .so nie dało się wgrać,
- * jest mniejsza i nie zależy od cudzego pliku binarnego.
+ * This class used to be a JNI bridge to libnative-lib.so (arm64). The library
+ * performed plain AES-128-ECB with two keys; its fixed key was assembled in
+ * code from the ASCII string "bafangOTAcontrol". Reproducing that lets us
+ * compute the same result with standard javax.crypto AES — so the app also
+ * runs on 32-bit Wear OS (Pixel Watch 3), where the 64-bit .so could not be
+ * loaded, is smaller, and does not depend on a third-party binary.
  *
- * Zachowuje dokładnie kontrakt dawnych metod natywnych:
- *   keyType 1 = klucz stały, 0 = klucz dynamiczny (setDynamicKey);
- *   warianty z dopełnieniem = PKCS#7 (zły padding przy deszyfracji → null);
- *   warianty NoPadding = dopełnienie zerami do wielokrotności 16.
+ * It preserves the exact contract of the former native methods:
+ *   keyType 1 = fixed key, 0 = dynamic key (setDynamicKey);
+ *   padded variants = PKCS#7 (bad padding on decrypt -> null);
+ *   NoPadding variants = zero padding to a multiple of 16.
  */
 public class NativeHelper {
     public static final int BAFANG_KEY_TYPE_DYNAMIC = 0;
@@ -67,7 +67,7 @@ public class NativeHelper {
                 in = new byte[len];
                 System.arraycopy(data, 0, in, 0, len);
             }
-            // NoPadding + szyfrowanie: dopełnij zerami do pełnego bloku 16 B.
+            // NoPadding + encryption: zero-pad to a full 16-byte block.
             if (transform.endsWith("NoPadding") && mode == Cipher.ENCRYPT_MODE && in.length % 16 != 0) {
                 byte[] t = new byte[in.length + (16 - in.length % 16)];
                 System.arraycopy(in, 0, t, 0, in.length);
@@ -77,7 +77,7 @@ public class NativeHelper {
             c.init(mode, new SecretKeySpec(keyFor(keyType), "AES"));
             return c.doFinal(in);
         } catch (Exception e) {
-            // Zły padding, zła długość itd. — jak dawna .so, zwracamy null.
+            // Bad padding, wrong length, etc. — like the old .so, return null.
             return null;
         }
     }

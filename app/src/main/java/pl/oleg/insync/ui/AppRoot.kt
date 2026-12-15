@@ -48,13 +48,13 @@ fun AppRoot(s: UiState, a: CockpitActions) {
                 selected = tab == 0,
                 onClick = { tab = 0 },
                 icon = { NavGlyph(gauge = true) },
-                label = { Text("Kokpit") },
+                label = { Text("Cockpit") },
             )
             NavigationBarItem(
                 selected = tab == 1,
                 onClick = { tab = 1 },
                 icon = { NavGlyph(gauge = false) },
-                label = { Text("Mapa") },
+                label = { Text("Map") },
             )
         }
     }

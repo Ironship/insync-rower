@@ -1,266 +1,274 @@
-# InSync Rower — własny klient BLE
+# InSync Rower — a custom BLE client
 
-Własna aplikacja Android do łączenia się po Bluetooth z rowerem **INSYNC
-InPocket 1.0 PRO**, w miejsce psującej się i pozbawionej wsparcia
-`com.gpstuner.hnf` (INSYNC Bike).
+An independent Android app for connecting over Bluetooth Low Energy to the
+**INSYNC InPocket 1.0 PRO** e-bike, built as a replacement for the failing,
+unsupported `com.gpstuner.hnf` (INSYNC Bike) app.
 
-<img src="docs/kokpit.png" alt="Kokpit" width="300" />
+<p align="center">
+  <img src="docs/cockpit.png" alt="InSync Rower cockpit showing speed, battery, assist level, lights and live telemetry" width="300" />
+  <img src="docs/range-map.png" alt="InSync Rower offline range map with coloured assist-level zones" width="300" />
+</p>
 
-Gotowy APK do pobrania: **[Releases](https://github.com/Ironship/insync-rower/releases)**.
+Ready-to-install APKs: **[Releases](https://github.com/Ironship/insync-rower/releases)**.
+The current release is **v2.14** (phone 2.14 / versionCode 25, watch 1.8 / versionCode 9),
+published as debug-signed APKs. Requires Android 8.0+ on the phone and Wear OS 3+ on the watch.
 
 ## Status
 
-| element | stan |
+| Item | State |
 |---|---|
-| analiza protokołu | **gotowe** — pełny opis w [docs/PROTOKOL.md](docs/PROTOKOL.md) |
-| aplikacja Android | **v2.14** — UI w Jetpack Compose + Material 3 (dynamiczny kolor systemu) |
-| łączenie + handshake szyfrowania | **potwierdzone na żywo** |
-| kokpit: prędkość, bateria, napięcie, moc | **potwierdzone na żywo** |
-| zasięg (kontroler) + „wg jazdy" (BMS × Wh/km) | zaimplementowane; „wg jazdy" czeka na przejażdżkę |
-| BMS: zdrowie, cykle, temperatura, pojemność | **potwierdzone na żywo** |
-| sterowanie: wspomaganie + światła | **potwierdzone na żywo** |
-| sesja w tle (usługa pierwszoplanowa, auto-reconnect) | zaimplementowane w v1.7 |
+| Protocol analysis | **done** — full write-up in [docs/PROTOCOL.md](docs/PROTOCOL.md) |
+| Android app | **v2.14** — Jetpack Compose + Material 3 (dynamic system color) |
+| Connection + encryption handshake | **verified live** |
+| Cockpit: speed, battery, voltage, power, cadence | **verified live** |
+| Range (controller) + "by ride" (BMS × Wh/km) | implemented; "by ride" improves on each ride and is now learned per assist level |
+| BMS: health, cycles, temperature, capacity | **verified live** |
+| Controls: assist level + lights + Eco/Sport | **verified live** |
+| Background session (foreground service, auto-reconnect) | implemented since v1.7 |
+| Offline range map | implemented since v2.9; automatic region download and refresh since v2.11–v2.14 |
+| Wear OS app | standalone watch app since v1.8; installs and runs on Pixel Watch 3, bike connection still awaiting a live watch test |
 
-Aplikacja jest używana z prawdziwym rowerem. Podgląd surowych ramek jest w
-zwijanej sekcji „Diagnostyka" na dole ekranu.
+The app is used with a real bike. Raw frames can be inspected in the collapsible
+"Diagnostics" section at the bottom of the phone cockpit.
 
-Połączeniem zarządza usługa pierwszoplanowa (`BikeService`), więc sesja
-przeżywa zablokowanie ekranu — w pasku powiadomień jest stały wpis z
-prędkością, baterią i zasięgiem oraz przyciskiem „Rozłącz". Po utracie łącza
-apka łączy się ponownie sama.
+The connection is owned by a foreground service (`BikeService`), so the session
+survives locking the screen. A persistent notification shows speed, battery and
+range and has a **Disconnect** button. After losing the link, the app reconnects
+on its own. If Android kills the process, it restores the connect request with
+the bike address (`START_REDELIVER_INTENT`). **Disconnect** stops the session
+and its restoration; a forced app stop or device restart is not restored. After
+Bluetooth permission is granted in system settings, grant it again in the app.
+A connection attempt without reaching READY is aborted after 20 s (handshake
+after 8 s) and retried by the service. Control commands are sent only in the
+READY state. The cockpit disables controls while disconnected and shows "-"
+instead of speed when there is no reading. You can stop the session with
+**Disconnect** during a reconnect. Assist-level buttons scroll horizontally on
+narrow screens. The assist level is read from telemetry `0x3206`, and the level
+count from `0x320c` (5 is assumed for InPocket until that read arrives). Controls
+wait for a recognized PAS level — connecting alone does not set assist to 0 or 3.
 
-Po ubiciu procesu przez system Android odtwarza polecenie połączenia wraz
-z adresem (`START_REDELIVER_INTENT`). „Rozłącz" zatrzymuje sesję i jej
-odtwarzanie. Nie obejmuje to wymuszonego zatrzymania aplikacji ani restartu
-urządzenia. Po odebraniu zgody Bluetooth trzeba przyznać ją ponownie w apce.
-Próba połączenia bez stanu READY jest zamykana po 20 s (handshake po 8 s)
-i ponawiana przez usługę. Komendy sterujące są wysyłane tylko w stanie READY.
-Kokpit blokuje sterowanie bez połączenia i pokazuje „—" zamiast prędkości
-bez odczytu. Podczas reconnectu można zatrzymać sesję przyciskiem „Rozłącz".
-Poziomy wspomagania na telefonie można przewijać poziomo na wąskim ekranie.
-Poziom wspomagania jest odczytywany z telemetrii `0x3206`, a liczba poziomów
-z `0x320c` (do tego odczytu przyjmujemy 5 dla InPocket). Sterowanie czeka na
-rozpoznany poziom PAS — samo połączenie nie ustawia wspomagania na 0 ani 3.
+## Offline range map
 
-## Mapa zasięgu offline
+The bottom navigation has a **Map** tab. It shows your position (dot with a
+halo), an optional start address, and the bike's range as an area reachable by
+road, taking terrain elevation into account. Range is split into zones by
+assist level: the longest zone (level 1) has a green outline, followed by lime,
+yellow and orange up to the red outline of level 5. The active assist level
+from the cockpit is highlighted with a thicker border and stronger fill; zones
+shrink as the battery drops (BMS data; without BMS, the controller percentage
+is converted using the learned pack capacity).
 
-Dolna nawigacja ma zakładkę **Mapa**. Pokazuje ona pozycję użytkownika (kropka z
-poświatą), wpisany adres startowy oraz zasięg roweru jako obszar osiągalny po
-drogach z uwzględnieniem wysokości terenu. Zasięg jest dzielony na strefy według
-poziomu wspomagania: najdłuższa strefa (poziom 1) ma zielony obrys, kolejne
-zmieniają kolor przez limonkowy, żółty i pomarańczowy aż po czerwony obrys
-poziomu 5. Aktywny poziom wspomagania z kokpitu jest wyróżniony grubszym
-obrysem i mocniejszym wypełnieniem; strefy kurczą się wraz ze spadkiem baterii
-(BMS, a bez danych BMS procent z kontrolera liczony od wyuczonej pojemności pakietu).
+The map and routing work offline. A region about 9–25 km in radius around the
+needed area (depending on estimated range) is downloaded automatically when
+the map needs it: roads from OpenStreetMap (Overpass), elevations from AWS
+Terrain Tiles (Terrarium), OpenFreeMap vector tiles and the MapLibre style. The
+saved style and tiles refresh automatically when the pack is older than 7 days.
+When you choose a different start point (GPS or address) or leave the
+downloaded region, the app fetches a new region on its own; the previous map
+stays visible while downloading. Once downloaded, the map, GPS position and
+range calculation work without internet; a Retry button appears only after a
+download error.
 
-Mapa i routing są offline. Region w promieniu ok. 9–25 km wokół potrzebnego
-miejsca (zależnie od szacowanego zasięgu) pobiera się automatycznie, gdy mapa
-jest potrzebna: drogi z OpenStreetMap (Overpass), wysokości z AWS Terrain Tiles
-(Terrarium), kafle wektorowe OpenFreeMap oraz styl MapLibre. Zapisany styl i kafle
-odświeżają się automatycznie, gdy pakiet ma ponad 7 dni. Gdy wybierzesz inny
-punkt startowy (GPS lub adres) albo wyjedziesz poza pobrany region, aplikacja
-sama dociągnie nowy region; podczas pobierania poprzednia mapa pozostaje widoczna.
-Po pobraniu mapa, pozycja GPS i przeliczanie zasięgu
-działają bez internetu; przycisk ponowienia pojawia się tylko po błędzie pobierania.
+At the top of the tab you can enter an address (Nominatim / OpenStreetMap
+search, requires internet) and pick it as the start point — the map downloads
+the region around it and computes range from there. **Back to GPS** switches
+back to your current location.
 
-U góry zakładki można wpisać adres (wyszukiwanie przez Nominatim / OpenStreetMap,
-wymaga internetu) i wybrać go jako punkt startowy — mapa pobierze region wokół
-niego i policzy zasięg od tego miejsca. Przycisk „Wróć do GPS” przełącza z
-powrotem na bieżącą lokalizację.
+Energy model: consumption learned while riding (`Wh/km`, or 9 Wh/km until there
+is data) plus climbing cost of about 38 Wh per 100 m (rider + bike mass about
+100 kg, efficiency 0.72, no regen) and a 10% energy reserve. Assist levels
+have approximate consumption multipliers of 0.55 / 0.72 / 0.92 / 1.18 / 1.50
+relative to the base model; once an assist level has been used on a ride, its
+learned `Wh/km` replaces the multiplier. The area is computed with Dijkstra
+over the road graph under an energy limit, and zone polygons are built from the
+reachable-road mask (160 m grid + smoothing); areas in km² are computed from
+the resulting polygons.
 
-Model energii: wyuczone z jazdy `Wh/km` (albo 9 Wh/km, dopóki brak danych) plus
-koszt podjazdów ok. 38 Wh na 100 m (masa rowerzysty z rowerem ok. 100 kg,
-sprawność 0,72, bez rekuperacji) i rezerwa 10% energii. Poziomy wspomagania mają
-przybliżone mnożniki zużycia 0,55 / 0,72 / 0,92 / 1,18 / 1,50 względem modelu
-bazowego; gdy poziom wspomagania był już używany w jeździe, mnożnik zastępuje
-wyuczone dla niego zużycie Wh/km. Obszar liczony jest jako Dijkstra po grafie dróg
-z limitem energii, a poligony stref powstają z maski osiągalnych dróg (siatka
-160 m + wygładzanie); powierzchnie km² liczone są z powstałych poligonów.
+## The bike: Bafang CAN over the PairLink bridge
 
-## Rower: Bafang CAN przez mostek PairLink
+Established from decompiling the original app **and** an 8-minute capture of a
+real ride. The bike has a Bafang drive with a CAN bus tunneled over BLE (the
+`com.pairlink.lib` library). Both channels are encrypted with **AES-128-ECB**:
+a fixed key (handshake) and a dynamic key (data). Full details — services,
+characteristics, handshake, command register, scalings — are in
+[docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-Ustalone z dekompilacji oryginalnej aplikacji **i** 8-minutowego zapisu
-prawdziwej sesji. Rower ma napęd Bafang z magistralą CAN tunelowaną przez BLE
-(biblioteka `com.pairlink.lib`). Transport jest szyfrowany **AES-128-ECB** z
-kluczem stałym (handshake) i dynamicznym (dane). Pełne szczegóły — usługi,
-charakterystyki, handshake, rejestr komend, skalowania — w
-[docs/PROTOKOL.md](docs/PROTOKOL.md).
+### What is known about the bike
 
-### Co wiadomo o samym rowerze
+Everything below is broadcast by the bike on the CAN bus, decoded from an
+8-minute ride log (`tools/snoop_decode.py`, then decrypted with the session key).
 
-Wszystko poniżej rower nadaje sam po magistrali CAN — odczytane z 8‑minutowego
-logu jazdy (`tools/snoop_decode.py`, potem odszyfrowane kluczem sesji).
+The **motor controller** identifies itself as `CR S10R.250.FC 3.0`, serial
+`***REDACTED***` — a Bafang "S" series controller for a hub motor, **250 W**, version 3.0.
+The motor itself has no node on the bus, so its model code does not appear in
+the log; it is a **Bafang rear hub motor** in a **36 V** system.
 
-**Sterownik silnika** przedstawia się jako `CR S10R.250.FC 3.0`, nr seryjny
-`***REDACTED***` — sterownik Bafang serii „S" do silnika w piaście, **250 W**, wersja
-3.0. Sam silnik nie ma węzła na magistrali, więc jego kodu modelu w logu nie
-ma; to **tylny silnik w piaście Bafang** w systemie **36 V**.
+**Battery** (BMS data, node `0x04`):
 
-**Akumulator** (dane BMS, węzeł `0x04`):
-
-| parametr | wartość |
+| Parameter | Value |
 |---|---|
-| układ ogniw | **10S5P** — 10 w szeregu × 5 równolegle = 50 ogniw |
-| napięcie | nominalnie 36 V (10 × 3,6 V), pełny ~42 V |
-| pojemność projektowa | **10 000 mAh ≈ 360 Wh** |
-| pojemność wyuczona | 10 467 mAh (pakiet w pełni sprawny) |
-| zdrowie (SOH) / cykle | **100 % / 18 cykli** |
-| odczyt przy 85 % | 40,6 V pakietu, ogniwa po ~4,06 V, 18–19 °C |
-| ogniwa | ~2000 mAh na sztukę → niemal na pewno format 18650 |
+| Cell layout | **10S5P** — 10 series × 5 parallel = 50 cells |
+| Voltage | nominal 36 V (10 × 3.6 V), full ~42 V |
+| Design capacity | **10 000 mAh ≈ 360 Wh** |
+| Learned capacity | 10 467 mAh (healthy pack) |
+| Health (SOH) / cycles | **100% / 18 cycles** |
+| Reading at 85% | 40.6 V pack, ~4.06 V per cell, 18–19 °C |
+| Cells | ~2000 mAh each — almost certainly 18650 format |
 
-**Pozostałe:** limit prędkości **25 km/h**, **5 poziomów** wspomagania, koła
-**20"** (obwód 1589 mm — zgodne ze składakiem „InPocket").
+**Other:** speed limit **25 km/h**, **5 assist levels**, **20" wheels**
+(1589 mm circumference — matching the InPocket folding bike).
 
-### Zgodność z innymi rowerami
+### Compatibility with other bikes
 
-Aplikacja mówi jednym protokołem: **Bafang CAN przez mostek Bluetooth
-PairLink**. Zadziała z innymi rowerami tej rodziny — takimi, które rozgłaszają
-tę samą usługę BLE (`49d554a6-…`; lista skanowania oznacza je jako „ROWER").
-Klucz szyfrowania w bibliotece jest wspólny dla wszystkich modułów PairLink,
-więc handshake przechodzi z każdym z nich. Niektóre rowery mogą wymagać PIN‑u
-(numeru ramy) przed przyjęciem komend — ten egzemplarz tego nie egzekwuje
-dla wspomagania i świateł.
+The app speaks one protocol: **Bafang CAN over the PairLink Bluetooth bridge**.
+It will work with other bikes in the same family — those advertising the same
+BLE service (`49d554a6-…`; the scan list labels them as "BIKE"). The encryption
+key in the library is shared by all PairLink modules, so the handshake succeeds
+with any of them. Some bikes may require a PIN (frame number) before accepting
+commands — this particular unit does not enforce one for assist and lights.
 
-**Nie zadziała z:** Bosch, Shimano STEPS, Yamaha, Brose, TranzX, Ananda ani
-ze starszymi Bafangami na UART (BBS01/02/HD). Oryginalna apka obsługiwała
-dziewięć rodzin protokołów; tu zaimplementowana jest jedna.
+**It will not work with:** Bosch, Shimano STEPS, Yamaha, Brose, TranzX, Ananda,
+or older UART-based Bafangs (BBS01/02/HD). The original app supported nine
+protocol families; only one is implemented here.
 
-**Uwaga o bezpieczeństwie:** ten sam mechanizm oznacza, że każdy z tą (albo
-oryginalną) aplikacją może połączyć się z włączonym rowerem w zasięgu — nie
-ma parowania, a klucz jest wspólny. Nie da się tak uruchomić silnika bez
-pedałowania ani ukraść roweru, ale da się przełączyć poziom wspomagania lub
-światła. Oryginalna apka ma blokadę z PIN‑em (`APPController_SetPIN`);
-ta aplikacja jej nie używa.
+**Security note:** the same mechanism means anyone with this app (or the
+original) can connect to a powered bike in range — there is no pairing and the
+key is shared. It cannot start the motor without pedaling or steal the bike,
+but it can change assist level or lights. The original app has a PIN lock
+(`APPController_SetPIN`); this app does not use one.
 
-### Szyfrowanie
+### Encryption
 
-Oba kanały to zwykły **AES‑128‑ECB**: kanał CONTROL (handshake) kluczem
-stałym z dopełnieniem PKCS#7, kanały danych kluczem dynamicznym z handshake i
-dopełnieniem zerami. Aplikacja liczy to standardowym AES z `javax.crypto`
-(`com.pairlink.lib.NativeHelper`) — **bez żadnego kodu natywnego**, więc
-działa na każdej architekturze, także na 32‑bitowym Wear OS.
+Both channels use plain **AES-128-ECB**: the CONTROL channel (handshake) with
+the fixed key and PKCS#7 padding; data channels with the dynamic key from the
+handshake and zero padding. The app computes this with standard AES from
+`javax.crypto` (`com.pairlink.lib.NativeHelper`) — **no native code at all**,
+so it works on every architecture, including 32-bit Wear OS.
 
-Wcześniej używana była oryginalna biblioteka natywna z aplikacji INSYNC.
-Zastąpiła ją czysta Java po odtworzeniu klucza stałego z jej kodu
-(interoperacyjność z własnym rowerem, art. 75 ust. 2 pkt 3 pr. aut.).
-Zgodność bit w bit sprawdza `CryptoTest` na ramkach z prawdziwego logu jazdy.
+Previously the original INSYNC app's native library was used. It was replaced
+by pure Java after recovering the fixed key from its code (interoperability
+with our own bike). `CryptoTest` checks bit-for-bit compatibility against
+frames from a real ride log.
 
-## Zegarek (Pixel Watch 3, Wear OS)
+## Watch app (Pixel Watch 3, Wear OS)
 
-> **Stan:** instaluje się i działa na Pixel Watch 3 (Wear OS, Android 16).
-> Zegarek pracuje w trybie 32‑bitowym (`armeabi-v7a`) — dlatego szyfrowanie
-> jest w czystej Javie, bez biblioteki natywnej. Wersja aplikacji: **1.8**.
-> Połączenie z rowerem z zegarka czeka na pierwszy test na żywo.
+> **State:** installs and runs on Pixel Watch 3 (Wear OS, Android 16). The watch
+> runs in 32-bit mode (`armeabi-v7a`) — which is why encryption is pure Java
+> with no native library. App version: **1.8**. Connecting to the bike from the
+> watch is still awaiting its first live test.
 
-Osobna apka `wear` — ten sam rdzeń (protokół, szyfrowanie, usługa w tle), własny
-ekran w Wear Compose. **Samodzielna:** zegarek łączy się z rowerem bez telefonu
-(rower przyjmuje jednego klienta naraz — albo zegarek, albo telefon).
+A separate `wear` app — the same core (protocol, encryption, background
+service) with its own Wear Compose screen. **Standalone:** the watch connects
+to the bike without a phone (the bike accepts one client at a time — either
+watch or phone).
 
-- prędkość, bateria %, zasięg, poziom wspomagania,
-- **koronka zmienia poziom** wspomagania, przycisk przełącza światła, „Rozłącz",
-- lista rowerów do wyboru po skanowaniu.
+- speed, battery %, range, assist level,
+- the **crown changes the assist level**, a button toggles the lights, **Disconnect**,
+- a list of bikes to choose from after scanning.
 
-### Instalacja na zegarku (bez Sklepu Play)
+### Installing on the watch (without the Play Store)
 
-1. Na zegarku: **Ustawienia → System → Informacje → Wersje** — stuknij 7× w
-   *Numer kompilacji* (odblokuje *Opcje programisty*).
-2. **Ustawienia → Opcje programisty → Debugowanie ADB** = wł. oraz
-   **Debugowanie bezprzewodowe** = wł. (zegarek i komputer w tej samej sieci Wi‑Fi).
-3. W *Debugowaniu bezprzewodowym* wybierz **Sparuj nowe urządzenie** — zegarek
-   pokaże kod i adres `IP:PORT`.
-4. Na komputerze:
+1. On the watch: **Settings → System → About → Versions** — tap *Build number* 7×
+   (this unlocks *Developer options*).
+2. **Settings → Developer options → ADB debugging** = on and
+   **Wireless debugging** = on (watch and computer on the same Wi-Fi network).
+3. In *Wireless debugging*, choose **Pair new device** — the watch shows a code
+   and an `IP:PORT` address.
+4. On the computer:
    ```bash
-   adb pair IP:PORT_PAROWANIA        # wpisz kod z zegarka
-   adb connect IP:PORT               # port z głównego ekranu Debugowania bezprzewodowego
+   adb pair IP:PORT_PAIRING        # enter the code shown on the watch
+   adb connect IP:PORT             # port from the main Wireless debugging screen
    adb -s IP:PORT install -r wear/build/outputs/apk/release/wear-release.apk
    ```
-5. Apka „InSync Rower" pojawi się na liście aplikacji zegarka. Przy pierwszym
-   „Szukaj roweru" zegarek zapyta o uprawnienie do urządzeń w pobliżu
-   (Android 12+) albo lokalizacji (Android 11; wymagane też włączenie
-   lokalizacji systemowej do skanowania BLE).
+5. "InSync Rower" appears in the watch app list. On the first **Find bike**, the
+   watch asks for nearby-devices permission (Android 12+) or location (Android
+   11; system location must also be on to scan BLE).
 
-`adb -s` jest potrzebne, gdy telefon też jest podpięty — inaczej adb nie wie,
-na które urządzenie instalować.
+`adb -s` is needed when the phone is connected too — otherwise adb does not
+know which device to install to.
 
-## Budowanie
+## Building
 
-Wymaga tylko Android SDK (platform 36, build-tools 35) i JDK 17 — wszystko
-przez wrapper Gradle:
+Requires only the Android SDK (platform 36, build-tools 35) and JDK 17 —
+everything goes through the Gradle wrapper:
 
 ```bash
-./gradlew :app:assembleDebug      # telefon
-./gradlew :wear:assembleDebug     # zegarek
+./gradlew :app:assembleDebug      # phone
+./gradlew :wear:assembleDebug     # watch
 ```
 
-Wyniki: `app/build/outputs/apk/debug/app-debug.apk`,
+Outputs: `app/build/outputs/apk/debug/app-debug.apk`,
 `wear/build/outputs/apk/debug/wear-debug.apk`.
 
-Testy logiki protokołu (kolejność bajtów, klucz dynamiczny, skalowania):
+Protocol logic tests (byte order, dynamic key, scalings):
 
 ```bash
 ./gradlew testDebugUnitTest
 ```
 
-## Instalacja
+## Installing
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Aplikacja poprosi o uprawnienia Bluetooth. „Szukaj roweru" → wybierz rower z
-listy → połączenie i handshake dzieją się same.
+The app asks for Bluetooth permission. **Find bike** → choose the bike from the
+list → connection and handshake happen automatically.
 
-Można też jednym poleceniem poczekać na telefon, zainstalować, wgrać log
-testowy i zebrać wynik weryfikacji:
+You can also wait for the phone, install, push a test log and collect the
+verification result in one command:
 
 ```bash
 bash tools/deploy.sh
 ```
 
-## Weryfikacja protokołu bez jazdy
+## Verifying the protocol without riding
 
-Apka potrafi odtworzyć całą sesję z zapisanego logu — przez tę samą
-implementację AES w Javie, której używa na żywo. To sprawdza handshake, klucz
-dynamiczny i parser telemetrii na prawdziwych danych, bez wsiadania na rower.
+The app can replay a whole session from a saved log — through the same Java AES
+implementation it uses live. This checks the handshake, dynamic key and
+telemetry parser against real data without getting on the bike.
 
-1. Wyeksportuj ramki z logu:
+1. Export frames from a log:
    `python tools/snoop_decode.py capture/btsnoop_hci.log --csv capture/frames.csv`
-2. Wgraj na telefon:
+2. Push them to the phone:
    `adb push capture/frames.csv /sdcard/Android/data/pl.oleg.insync/files/frames.csv`
-3. W apce: „Test protokołu na zapisanym logu" (albo uruchom apkę — zrobi to
-   automatycznie, jeśli plik jest). Wynik: czy szyfrowanie działa, czy zbudowano
-   klucz dynamiczny, ile ramek CAN rozpoznano, zakresy prędkości/baterii.
+3. In the app: **Replay saved log** (or just launch the app — it does this
+   automatically if the file exists). The result reports whether encryption
+   works, whether the dynamic key was built, how many CAN frames were
+   recognized, and the speed/battery ranges.
 
-Wynik trafia też do logcat pod tagiem `INSYNC` (`adb logcat -s INSYNC:I`).
+The result also goes to logcat under the tag `INSYNC` (`adb logcat -s INSYNC:I`).
 
-## Struktura
+## Project structure
 
 ```
-core/   wspólny rdzeń (biblioteka Android)
-  java/com/pairlink/lib/NativeHelper.java   szyfrowanie AES-128-ECB (javax.crypto)
+core/   shared core (Android library)
+  java/com/pairlink/lib/NativeHelper.java   AES-128-ECB encryption (javax.crypto)
   java/pl/oleg/insync/
-    BafangProtocol.kt                        framing, handshake, parser, komendy
-    BikeConnection.kt                        BLE GATT + kolejka + szyfrowanie
-    BikeService.kt                           usługa pierwszoplanowa, auto-reconnect
-    RangeEstimator.kt                        zasięg „wg jazdy" (Wh/km × BMS)
-    UiState.kt                               obserwowalny stan ekranu
-  src/test/                                  testy protokołu i szyfrowania
-app/    telefon
-  java/pl/oleg/insync/MainActivity.kt        skan, uprawnienia, spięcie z usługą
-  java/pl/oleg/insync/ui/CockpitScreen.kt    kokpit — Compose + Material 3
-  java/pl/oleg/insync/ui/Theme.kt            dynamiczny kolor (Material You)
-wear/   zegarek (Wear OS)
-  java/pl/oleg/insync/wear/WearActivity.kt   ekran zegarka — Wear Compose, koronka
-docs/PROTOKOL.md                             pełna analiza protokołu
-tools/                                       narzędzia analizy (dekoder logu itd.)
+    BafangProtocol.kt                        framing, handshake, parser, commands
+    BikeConnection.kt                        BLE GATT + queue + encryption
+    BikeService.kt                           foreground service, auto-reconnect
+    RangeEstimator.kt                        "by ride" range (Wh/km × BMS)
+    UiState.kt                               observable screen state
+  src/test/                                  protocol and encryption tests
+app/    phone
+  java/pl/oleg/insync/MainActivity.kt        scanning, permissions, service binding
+  java/pl/oleg/insync/ui/CockpitScreen.kt    cockpit — Compose + Material 3
+  java/pl/oleg/insync/ui/Theme.kt            dynamic color (Material You)
+  java/pl/oleg/insync/ui/MapScreen.kt        offline range map UI
+  java/pl/oleg/insync/map/                   MapLibre, road graph, regions, routing
+wear/   watch (Wear OS)
+  java/pl/oleg/insync/wear/WearActivity.kt   watch screen — Wear Compose, crown input
+docs/PROTOCOL.md                             full protocol analysis
+tools/                                       analysis tools (log decoder, etc.)
 ```
 
-Katalogi `decompiled/` i `capture/` (zdekompilowana oryginalna apka, pobrane
-APK-i, prywatny log jazdy) są celowo poza repozytorium — patrz `.gitignore`.
+The `decompiled/` and `capture/` directories (decompiled original app,
+downloaded APKs, private ride log) are intentionally outside the repository —
+see `.gitignore`.
 
-## Bezpieczeństwo
+## Security
 
-Sterownik roweru to nie zabawka. Aplikacja wysyła **wyłącznie komendy
-zaobserwowane w oryginalnej aplikacji i zrozumiane** (poziom wspomagania,
-światła) — żadnego zgadywania ani fuzzowania kontrolera. Odczyt telemetrii
-jest nieszkodliwy.
+The bike controller is not a toy. The app sends **only commands observed in the
+original app and understood** (assist level, lights) — no guessing or fuzzing
+of the controller. Reading telemetry is harmless.

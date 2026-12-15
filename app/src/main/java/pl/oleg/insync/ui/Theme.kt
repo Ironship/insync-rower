@@ -11,9 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Material 3 z dynamicznym kolorem (Material You): paleta pochodzi z tapety
- * i ustawień systemu, więc apka wygląda jak reszta Pixela — jasny/ciemny
- * tryb też podąża za systemem. Na Androidzie < 12 zwykła paleta M3.
+ * Material 3 with dynamic color (Material You): the palette comes from the
+ * wallpaper and system settings, so the app looks like the rest of the Pixel —
+ * light/dark mode follows the system too. On Android < 12, the standard M3 palette.
  */
 @Composable
 fun InsyncTheme(content: @Composable () -> Unit) {

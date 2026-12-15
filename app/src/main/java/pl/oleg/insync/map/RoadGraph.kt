@@ -315,7 +315,7 @@ object RangeEngine {
             clippedFlags[idx] = clipped
         }
 
-        onStage?.invoke("Rysuję obszar zasięgu…")
+        onStage?.invoke("Drawing range area…")
         val results = ArrayList<LevelRangeResult>(count)
         for (idx in 0 until count) {
             val mask = masks[idx]
@@ -513,8 +513,8 @@ object RangeEngine {
             target?.holes?.add(h)
         }
 
-        // Powierzchnia faktycznie narysowanego poligonu (obrysy minus dziury),
-        // przeliczona z jednostek siatki na km² w przybliżeniu prostokątnym.
+        // Area of the polygon actually drawn (outer rings minus holes),
+        // converted from grid cells to km² using a rectangular approximation.
         val midLat = (latN + latS) / 2.0
         val cellLonM = (lonE - lonW) / cols * 111320.0 * cos(Math.toRadians(midLat))
         val cellLatM = (latN - latS) / rows * 111320.0

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Kolory i typografię daje Material 3 w Compose (dynamiczny kolor
-         systemu). Motyw XML tylko zdejmuje pasek akcji i podąża za trybem
-         jasny/ciemny, żeby okno nie mignęło innym tłem przy starcie. -->
+    <!-- Colors and typography come from Material 3 in Compose (dynamic system
+         color). The XML theme only removes the action bar and follows light/dark
+         mode so the window does not flash a different background at launch. -->
     <style name="Theme.InsyncBike" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">?android:attr/colorBackground</item>
     </style>

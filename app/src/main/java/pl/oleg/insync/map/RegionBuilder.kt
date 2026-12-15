@@ -130,14 +130,14 @@ object RegionBuilder {
         radiusM: Double,
         onStage: (String) -> Unit,
     ): Pair<RoadGraph, RegionMeta> {
-        onStage("Pobieram drogi (OpenStreetMap)…")
+        onStage("Downloading roads (OpenStreetMap)…")
         val parsed = fetchWays(centerLat, centerLon, radiusM, onStage)
         if (parsed.nodeLat.size == 0 || parsed.rawFrom.size == 0) {
-            throw IOException("Brak dróg w pobranym regionie")
+            throw IOException("No roads in the downloaded region")
         }
-        onStage("Pobieram wysokości (DEM)…")
+        onStage("Downloading elevations (DEM)…")
         val dem = fetchDem(centerLat, centerLon, radiusM, onStage)
-        onStage("Buduję graf dróg…")
+        onStage("Building road graph…")
         val n = parsed.nodeLat.size
         val lat = DoubleArray(n) { parsed.nodeLat[it] }
         val lon = DoubleArray(n) { parsed.nodeLon[it] }
@@ -162,7 +162,7 @@ object RegionBuilder {
         val offsets = IntArray(n + 1)
         for (i in 0 until n) offsets[i + 1] = offsets[i] + outDeg[i]
         val total = offsets[n]
-        if (total == 0) throw IOException("Graf dróg jest pusty")
+        if (total == 0) throw IOException("Road graph is empty")
         val cursor = offsets.copyOf()
         val to = IntArray(total)
         val len = FloatArray(total)
@@ -200,7 +200,7 @@ object RegionBuilder {
         return try {
             val root = org.json.JSONObject(raw)
             val sources = root.optJSONObject("sources")
-                ?: throw IOException("Brak źródeł w stylu mapy")
+                ?: throw IOException("No sources in the map style")
             val names = sources.keys().asSequence().toList()
             for (name in names) {
                 val src = sources.optJSONObject(name) ?: continue
@@ -224,7 +224,7 @@ object RegionBuilder {
         } catch (e: IOException) {
             throw e
         } catch (_: Throwable) {
-            throw IOException("Nieprawidłowy styl mapy")
+            throw IOException("Invalid map style")
         }
     }
 
@@ -236,7 +236,7 @@ object RegionBuilder {
         }
         try {
             val code = conn.responseCode
-            if (code != 200) throw IOException("HTTP $code dla $url")
+            if (code != 200) throw IOException("HTTP $code for $url")
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
@@ -297,7 +297,7 @@ object RegionBuilder {
                                 while (reader.hasNext()) {
                                     parseWay(reader, parsed)
                                     count++
-                                    if (count % 500 == 0) onStage("Pobieram drogi (OSM)… $count")
+                                    if (count % 500 == 0) onStage("Downloading roads (OSM)… $count")
                                 }
                                 reader.endArray()
                             }
@@ -313,7 +313,7 @@ object RegionBuilder {
                 conn.disconnect()
             }
         }
-        throw IOException("Nie udało się pobrać dróg: ${lastError?.message ?: "brak połączenia"}")
+        throw IOException("Failed to download roads: ${lastError?.message ?: "no connection"}")
     }
 
     private fun parseWay(reader: JsonReader, out: ParsedWays) {
@@ -389,7 +389,7 @@ object RegionBuilder {
         var forward = true
         var backward = true
         when (onewayBike) {
-            "no", "false", "0" -> { /* dwukierunkowa dla rowerów */ }
+            "no", "false", "0" -> { /* bidirectional for bicycles */ }
             "yes", "true", "1" -> backward = false
             else -> when (oneway) {
                 "yes", "true", "1" -> backward = false
@@ -493,7 +493,7 @@ object RegionBuilder {
                         retries = 3,
                     )
                     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        ?: throw IOException("Błędny kafel wysokości $z/$x/$y")
+                        ?: throw IOException("Invalid elevation tile $z/$x/$y")
                     val w = bmp.width
                     val h = bmp.height
                     val pixels = IntArray(w * h)
@@ -508,7 +508,7 @@ object RegionBuilder {
                         data[i] = (r * 256 + g + b / 256.0).toFloat() - 32768f
                     }
                     val n = done.incrementAndGet()
-                    onStage("Pobieram wysokości… $n/${coords.size}")
+                    onStage("Downloading elevations… $n/${coords.size}")
                     Pair(tileKey(x, y), DemTile(w, h, data))
                 }
             }
@@ -519,7 +519,7 @@ object RegionBuilder {
             }
         } catch (t: Throwable) {
             val cause = if (t is java.util.concurrent.ExecutionException) t.cause ?: t else t
-            throw IOException("Nie udało się pobrać wysokości: ${cause.message ?: cause.javaClass.simpleName}")
+            throw IOException("Failed to download elevations: ${cause.message ?: cause.javaClass.simpleName}")
         } finally {
             pool.shutdownNow()
         }
@@ -554,7 +554,7 @@ object RegionBuilder {
                 conn.disconnect()
             }
         }
-        throw IOException("HTTP błąd (${last?.message ?: "brak połączenia"})")
+        throw IOException("HTTP error (${last?.message ?: "no connection"})")
     }
 
     private fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

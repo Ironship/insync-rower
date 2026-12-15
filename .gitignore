@@ -1,13 +1,13 @@
-# --- Wrażliwe / cudze materiały: NIGDY do repo ---
-# Zdekompilowana oryginalna aplikacja (cudzy kod) i pobrane APK-i.
+# --- Sensitive / third-party material: NEVER commit ---
+# Decompiled original app (third-party code) and downloaded APKs.
 decompiled/
 capture/
 *.apk
-# Prywatny log Bluetooth z jazdy (zawiera dane o urządzeniach).
+# Private Bluetooth ride log (contains device data).
 *.log
 *.btsnoop
 
-# --- Podpis release ---
+# --- Release signing ---
 release.keystore
 keystore.properties
 
