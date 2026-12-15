@@ -71,7 +71,7 @@ koszt podjazdów ok. 38 Wh na 100 m (masa rowerzysty z rowerem ok. 100 kg,
 sprawność 0,72, bez rekuperacji) i rezerwa 10% energii. Poziomy wspomagania mają
 przybliżone mnożniki zużycia 0,55 / 0,72 / 0,92 / 1,18 / 1,50 względem modelu
 bazowego. Obszar liczony jest jako Dijkstra po grafie dróg z limitem energii, a
-poligony stref powstają z maski osiągalnych dróg.
+poligony stref powstają z maski osiągalnych dróg (siatka 160 m + wygładzanie).
 
 ## Rower: Bafang CAN przez mostek PairLink
 

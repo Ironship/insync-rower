@@ -52,7 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +74,7 @@ import kotlin.math.roundToInt
 @Composable
 fun MapScreen(s: UiState, controller: MapController) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var hasPermission by remember { mutableStateOf(MapController.hasLocationPermission(context)) }
     var query by rememberSaveable { mutableStateOf("") }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -132,6 +135,7 @@ fun MapScreen(s: UiState, controller: MapController) {
                 ) {
                     FilledTonalButton(
                         onClick = {
+                            focusManager.clearFocus()
                             controller.goToMyLocation()
                             query = ""
                         },
@@ -175,7 +179,10 @@ fun MapScreen(s: UiState, controller: MapController) {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { controller.selectAddress(res) }
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            controller.selectAddress(res)
+                                        }
                                         .padding(12.dp),
                                 )
                             }
@@ -239,6 +246,7 @@ private fun AddressBar(
     query: String,
     onQueryChange: (String) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -256,11 +264,17 @@ private fun AddressBar(
                 placeholder = { Text("Wpisz adres…") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
-                    if (query.isNotBlank()) controller.searchAddress(query)
+                    if (query.isNotBlank()) {
+                        focusManager.clearFocus()
+                        controller.searchAddress(query)
+                    }
                 }),
             )
             Button(
-                onClick = { controller.searchAddress(query) },
+                onClick = {
+                    focusManager.clearFocus()
+                    controller.searchAddress(query)
+                },
                 enabled = query.isNotBlank() && !controller.addressSearching,
             ) { Text(if (controller.addressSearching) "…" else "Szukaj") }
         }
@@ -278,6 +292,7 @@ private fun AddressBar(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = {
+                    focusManager.clearFocus()
                     controller.clearAddress()
                     onQueryChange("")
                 }) { Text("Wróć do GPS") }
@@ -362,6 +377,7 @@ private fun RangeLegendCard(controller: MapController) {
     val ranges = controller.levelRanges.filter { it.level <= maxLevel }.sortedBy { it.level }
     val waitingGps = controller.location == null && controller.selectedAddress == null
     val sel = controller.selectedAddress
+    val detailsMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.32f).dp.coerceAtLeast(150.dp)
     Card(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)),
@@ -453,6 +469,12 @@ private fun RangeLegendCard(controller: MapController) {
             }
             if (expanded) {
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = detailsMaxHeight)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                 if (sel != null) {
                     Text(
                         "Punkt startowy: ${sel.displayName}",
@@ -543,6 +565,7 @@ private fun RangeLegendCard(controller: MapController) {
                         "Połącz z rowerem, aby zobaczyć zasięg. Mapa offline jest gotowa i pobiera się automatycznie wokół potrzebnego miejsca.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
                 }
             }
             Text(

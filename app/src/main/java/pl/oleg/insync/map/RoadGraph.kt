@@ -225,7 +225,7 @@ object RangeEngine {
         val latS = meta.centerLat - dLat
         val lonW = meta.centerLon - dLon
         val lonE = meta.centerLon + dLon
-        val cols = max(32, Math.ceil(2.0 * meta.radiusM / 200.0).toInt())
+        val cols = max(48, Math.ceil(2.0 * meta.radiusM / 160.0).toInt())
         val rows = cols
         val cellM = 2.0 * meta.radiusM / cols
         val cellAreaKm2 = (cellM / 1000.0) * (cellM / 1000.0)
@@ -476,7 +476,7 @@ object RangeEngine {
 
         fun smooth(ring: List<DPoint>): List<DPoint> {
             var cur = ring
-            repeat(2) {
+            repeat(3) {
                 val out = ArrayList<DPoint>(cur.size * 2)
                 for (i in cur.indices) {
                     val a = cur[i]
@@ -486,7 +486,7 @@ object RangeEngine {
                 }
                 cur = out
             }
-            return simplifyClosed(cur, 0.10)
+            return simplifyClosed(cur, 0.14)
         }
 
         data class Poly(val outer: List<DPoint>, val area: Double, val holes: MutableList<List<DPoint>> = ArrayList())

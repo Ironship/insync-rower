@@ -854,9 +854,9 @@ class MapController(context: Context) {
             val available = lvl <= maxAssistLevel
             val fillOpacity = when {
                 !available -> 0f
-                isActive -> 0.58f
-                active == 0 -> 0.40f
-                else -> 0.30f
+                isActive -> 0.62f
+                active == 0 -> 0.42f
+                else -> 0.36f
             }
             try {
                 (st.getLayer("range-fill-$lvl") as? FillLayer)?.setProperties(
@@ -865,7 +865,7 @@ class MapController(context: Context) {
                 )
                 (st.getLayer("range-line-$lvl") as? LineLayer)?.setProperties(
                     lineColor(color),
-                    lineWidth(if (isActive) 4.5f else 1.8f),
+                    lineWidth(if (isActive) 4.8f else 2.0f),
                     lineOpacity(if (!available) 0f else if (isActive) 1.0f else 0.9f),
                 )
             } catch (_: Throwable) {
